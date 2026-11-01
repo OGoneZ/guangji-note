@@ -1,0 +1,30 @@
+{
+  "passed": true,
+  "jobs": [
+    {
+      "kind": "transcript",
+      "seconds": 34.92
+    },
+    {
+      "kind": "note",
+      "seconds": 28.4
+    },
+    {
+      "kind": "archive",
+      "seconds": 25.41
+    }
+  ],
+  "production_data_touched": false,
+  "states": {
+    "archive_status": "ready",
+    "transcript_status": "ready",
+    "note_status": "ready"
+  },
+  "transcript_source": "remote-asr",
+  "transcript_characters": 1991,
+  "notes": 1,
+  "errors": [],
+  "media_bytes": 118289192,
+  "hash_matches": true,
+  "total_seconds": 89.5
+}

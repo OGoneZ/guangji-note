@@ -22,6 +22,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 const STAGE_LABEL: Record<string, string> = {
   queued: '等待处理',
+  waiting_dependencies: '等待前置内容处理',
   downloading: '下载原始内容',
   verifying: '校验文件',
   fetching: '抓取页面',

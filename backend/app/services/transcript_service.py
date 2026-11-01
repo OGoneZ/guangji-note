@@ -1,4 +1,4 @@
-"""Produce a transcript for an archived item.
+"""Produce a transcript from platform subtitles or an audio download.
 
 Order matters and mirrors what the user would expect: platform subtitles are
 free and already timed, so they win; speech recognition is the fallback and its
@@ -10,13 +10,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 
 from app.db.models.library import LibraryItem, Transcript, utcnow
 from app.services.constant import SUPPORT_PLATFORM_MAP
 from app.services.transcriber_config_manager import TranscriberConfigManager
 from app.transcriber.transcriber_provider import get_transcriber
 from app.utils.logger import get_logger
-from app.services import storage
+from app.services import archive_service, storage
 
 logger = get_logger(__name__)
 
@@ -95,29 +96,22 @@ def transcribe(item: LibraryItem, platform: str, url: str) -> dict:
             "segments": segments,
         }
 
-    video = archived_video(item.id)
-    if video is None:
-        raise TranscriptError(
-            "archive_required",
-            "需要先归档原始视频，才能进行语音转写",
-            retryable=False,
-        )
-
     config = TranscriberConfigManager().get_config()
-    audio = storage.work_dir(f"transcript-{item.id}") / "audio.wav"
-    extract_audio(video, audio)
     try:
-        transcriber = get_transcriber(
-            transcriber_type=config.get("transcriber_type"),
-            model_size=config.get("whisper_model_size"),
-        )
-        result = transcriber.transcript(str(audio))
+        with TemporaryDirectory(prefix=f"transcript-{item.id}-", dir=storage.work_root()) as temporary:
+            scratch = Path(temporary)
+            video = archived_video(item.id)
+            audio = (extract_audio(video, scratch / "audio.wav") if video else
+                     archive_service.download_audio(platform, url, scratch))
+            transcriber = get_transcriber(
+                transcriber_type=config.get("transcriber_type"),
+                model_size=config.get("whisper_model_size"),
+            )
+            result = transcriber.transcript(str(audio))
     except TranscriptError:
         raise
     except Exception as exc:  # noqa: BLE001
         raise TranscriptError("transcription_failed", f"语音转写失败：{exc}", retryable=True) from exc
-    finally:
-        audio.unlink(missing_ok=True)
 
     segments = _segments_payload(result.segments)
     meta = (result.raw or {}).get("_guangji", {}) if isinstance(result.raw, dict) else {}

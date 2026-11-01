@@ -14,7 +14,7 @@ import os
 import socket
 import traceback
 
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
 from app.db.engine import SessionLocal
@@ -125,6 +125,7 @@ def enqueue_note(db: Session, item_id: str, payload: dict) -> tuple[Job, bool]:
     existing = active_job(db, item_id, "note")
     if existing is not None:
         return existing, False
+    payload = _note_dependencies(db, item, payload)
     job = Job(item_id=item_id, kind="note", status="queued", stage="queued",
               payload=json.dumps(payload, ensure_ascii=False))
     db.add(job)
@@ -134,6 +135,45 @@ def enqueue_note(db: Session, item_id: str, payload: dict) -> tuple[Job, bool]:
     return job, True
 
 
+def _note_dependencies(db: Session, item: LibraryItem, payload: dict) -> dict:
+    """Persist prerequisite job IDs, so ordering survives process restarts."""
+    from app.db.models.library import Transcript
+
+    payload = {**payload}
+    payload.pop("depends_on", None)
+    transcript = db.get(Transcript, item.id)
+    if transcript is not None and transcript.full_text.strip():
+        return payload
+    if item.kind == "video":
+        dependency, _ = enqueue_transcript(db, item.id)
+        payload["depends_on"] = [dependency.id]
+    elif item.kind == "article" and not article_service.load_article(item.id):
+        dependency, _ = enqueue_archive(db, item.id)
+        payload["depends_on"] = [dependency.id]
+    return payload
+
+
+def _terminal(db: Session, job: Job, status: str, code: str = "", message: str = "") -> None:
+    """Finalize a job in the caller's transaction, including its item state."""
+    job.status = status
+    job.stage = status
+    job.error_code = code
+    job.error_message = message
+    job.finished_at = utcnow()
+    job.lease_owner = None
+    job.lease_expires_at = None
+    item = db.get(LibraryItem, job.item_id)
+    if item is not None:
+        target = status
+        if job.kind == "note" and note_service.latest_note(db, item.id):
+            target = "ready"
+        elif _get_status(item, job.kind) == "ready":
+            target = "ready"
+        _set_status(item, job.kind, target)
+        item.updated_at = utcnow()
+    db.flush()
+
+
 def request_cancel(db: Session, job_id: str) -> Job:
     job = db.get(Job, job_id)
     if job is None:
@@ -141,6 +181,8 @@ def request_cancel(db: Session, job_id: str) -> Job:
     if job.status not in ACTIVE_STATUSES:
         raise ValueError("job_not_active")
     job.cancel_requested = True
+    if job.status == "queued":
+        _terminal(db, job, "canceled")
     db.flush()
     return job
 
@@ -163,6 +205,8 @@ def retry_job(db: Session, job_id: str) -> Job:
     job.finished_at = None
     item = db.get(LibraryItem, job.item_id)
     if item is not None:
+        if job.kind == "note":
+            job.payload = json.dumps(_note_dependencies(db, item, json.loads(job.payload or "{}")), ensure_ascii=False)
         _set_status(item, job.kind, "queued")
         item.updated_at = utcnow()
     db.flush()
@@ -183,6 +227,10 @@ def list_jobs(db: Session, item_id: str = "", limit: int = 50) -> list[Job]:
 def _claim(db: Session) -> Job | None:
     now = utcnow()
 
+    # Repair cancellation flags left queued by earlier versions as well.
+    for canceled in db.execute(select(Job).where(Job.status == "queued", Job.cancel_requested.is_(True))).scalars():
+        _terminal(db, canceled, "canceled")
+
     # Reclaim a lease whose owner died. The item stays in "running" until the
     # new attempt writes its own outcome, so the UI never flickers to "none".
     stale = db.execute(
@@ -199,11 +247,33 @@ def _claim(db: Session) -> Job | None:
         stale.lease_expires_at = None
         db.flush()
 
-    job = db.execute(
+    # A crashed running job might have received cancellation before restart.
+    if stale is not None and stale.cancel_requested:
+        _terminal(db, stale, "canceled")
+
+    candidates = db.execute(
         select(Job)
         .where(Job.status == "queued", Job.cancel_requested.is_(False))
-        .order_by(Job.created_at.asc())
-    ).scalars().first()
+        .order_by(case((Job.kind == "transcript", 0), (Job.kind == "note", 1), else_=2), Job.created_at.asc())
+    ).scalars().all()
+    job = None
+    for candidate in candidates:
+        payload = json.loads(candidate.payload or "{}")
+        # Heal pre-upgrade note jobs which never had prerequisites attached.
+        if candidate.kind == "note" and "depends_on" not in payload:
+            item = db.get(LibraryItem, candidate.item_id)
+            if item is not None:
+                payload = _note_dependencies(db, item, payload)
+                candidate.payload = json.dumps(payload, ensure_ascii=False)
+        dependencies = [db.get(Job, key) for key in payload.get("depends_on", [])]
+        if any(dep is None or dep.status in ("failed", "canceled") for dep in dependencies):
+            _terminal(db, candidate, "failed", "dependency_failed", "前置内容处理未完成，请重试此任务")
+            continue
+        if any(dep.status != "ready" for dep in dependencies):
+            candidate.stage = "waiting_dependencies"
+            continue
+        job = candidate
+        break
     if job is None:
         return None
 
@@ -298,12 +368,18 @@ def execute_archive(job_id: str) -> None:
         downloaded = archive_service.download_media(
             platform, url, scratch, max_height=job_payload.get("max_height") or None
         )
+        metadata = scratch / "source.json"
+        if expected_duration is None and metadata.is_file():
+            expected_duration = json.loads(metadata.read_text()).get("duration")
         if _cancelled(job_id):
             _finish(job_id, "canceled", stage="canceled")
             return
 
         _set_stage(job_id, "verifying", "verifying")
         media = archive_service.validate_media(downloaded, expected_duration)
+        if _cancelled(job_id):
+            _finish(job_id, "canceled", stage="canceled")
+            return
 
         published = archive_service.publish(
             item_id,
@@ -334,6 +410,9 @@ def _archive_article(job_id: str, item_id: str, url: str, platform: str, title: 
 
     _set_stage(job_id, "extracting", "running")
     extracted = article_service.extract(html, final_url)
+    if _cancelled(job_id):
+        _finish(job_id, "canceled", stage="canceled")
+        return
 
     _set_stage(job_id, "verifying", "verifying")
     published = article_service.publish_article(
@@ -512,6 +591,9 @@ def _execute_transcript(job_id: str) -> None:
     try:
         _set_stage(job_id, "transcribing", "running")
         payload = transcript_service.transcribe(item, platform, url)
+        if _cancelled(job_id):
+            _finish(job_id, "canceled", stage="canceled")
+            return
         subtitle_path = None
         if payload.get("timestamps_trusted"):
             subtitle_path = transcript_service.write_vtt(item_id, payload.get("segments") or [])
@@ -567,6 +649,9 @@ def _execute_note(job_id: str) -> None:
                 provider_id=payload.get("provider_id") or None,
                 model_name=payload.get("model_name") or None,
             )
+            if _cancelled(job_id):
+                _finish(job_id, "canceled", stage="canceled")
+                return
             note_service.persist(db, item_id, note)
             job = db.get(Job, job_id)
             item = db.get(LibraryItem, item_id)
@@ -654,7 +739,9 @@ async def worker_loop(stop: asyncio.Event) -> None:
                 job = _claim(db)
                 if job is not None:
                     claimed = job.id
-                    db.commit()
+                # Dependency failures/cancellations are state changes too,
+                # even when there is no runnable job in this iteration.
+                db.commit()
         except Exception as exc:  # noqa: BLE001
             logger.error(f"job claim failed: {exc}")
             await asyncio.sleep(POLL_SECONDS)

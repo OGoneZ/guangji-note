@@ -1,4 +1,5 @@
 import request from '@/utils/request'
+import { progressEvent, type ProgressPayload } from '@/lib/progress'
 import type {
   Annotation,
   ArticleSnapshot,
@@ -48,8 +49,8 @@ export const restoreItem = (id: string): Promise<ContentItemDetail> =>
 
 export const saveProgress = (
   id: string,
-  payload: { position_seconds?: number; anchor?: Record<string, unknown> }
-) => request.put(`/library/items/${id}/progress`, payload)
+  payload: ProgressPayload
+) => request.put(`/library/items/${id}/progress`, progressEvent(payload))
 
 export const savePersonalNote = (id: string, content: string) =>
   request.put(`/library/items/${id}/note`, { content })

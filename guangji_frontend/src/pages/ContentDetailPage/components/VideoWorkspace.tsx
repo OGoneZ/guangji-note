@@ -92,15 +92,17 @@ export default function VideoWorkspace({ item, assets, focus, onToggleFocus, onR
       if (element && !element.paused) persist(element.currentTime, true)
     }
     window.addEventListener('pagehide', flush)
-    document.addEventListener('visibilitychange', () => {
+    const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') flush()
-    })
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
     const timer = window.setInterval(() => {
       const element = videoRef.current
       if (element && !element.paused) persist(element.currentTime)
     }, SAVE_INTERVAL_MS)
     return () => {
       window.removeEventListener('pagehide', flush)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
       window.clearInterval(timer)
     }
   }, [persist])

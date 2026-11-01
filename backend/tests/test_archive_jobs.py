@@ -60,7 +60,7 @@ def _seed_existing_archive(item_id: str, seconds: int = 2) -> Path:
         "source_url": "https://www.bilibili.com/video/BV1u9em63E2q",
         "archived_at": "2026-11-01T00:00:00+00:00",
         "media": {"duration": float(seconds)},
-        "files": {},
+        "files": {"media/video.mp4": {"bytes": video.stat().st_size, "sha256": archive_service.sha256_of(video)}},
     }
     (storage.item_dir(item_id) / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return video

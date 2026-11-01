@@ -9,10 +9,12 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import shutil
 import subprocess
+from urllib.parse import urlparse
 
 import ffmpeg
 import yt_dlp
@@ -68,7 +70,18 @@ def _ydl_options(platform: str, output_dir: Path, max_height: int | None = None)
     cookie = CookieConfigManager().get(platform)
     if cookie:
         cookie_file = output_dir / "cookies.txt"
-        cookie_file.write_text(cookie, encoding="utf-8")
+        domain = "." + urlparse(REFERERS[platform]).hostname.removeprefix("www.")
+        lines = ["# Netscape HTTP Cookie File\n"]
+        for pair in cookie.split(";"):
+            if not pair.strip():
+                continue
+            name, separator, value = pair.strip().partition("=")
+            if not separator or not name or any(c in name + value for c in "\r\n\t"):
+                raise ArchiveError("cookie_invalid", "Cookie 格式无效，请重新从浏览器复制", retryable=False)
+            lines.append(f"{domain}\tTRUE\t/\tFALSE\t0\t{name}\t{value}\n")
+        with os.fdopen(os.open(cookie_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as handle:
+            os.chmod(cookie_file, 0o600)
+            handle.writelines(lines)
         options["cookiefile"] = str(cookie_file)
     return options
 
@@ -77,7 +90,8 @@ def download_media(platform: str, url: str, output_dir: Path, max_height: int | 
     output_dir.mkdir(parents=True, exist_ok=True)
     try:
         with yt_dlp.YoutubeDL(_ydl_options(platform, output_dir, max_height)) as ydl:
-            ydl.extract_info(url, download=True)
+            info = ydl.extract_info(url, download=True)
+            (output_dir / "source.json").write_text(json.dumps({"duration": info.get("duration")}), encoding="utf-8")
     except Exception as exc:  # yt-dlp raises DownloadError and friends
         raise ArchiveError("download_failed", f"下载原始内容失败：{exc}", retryable=True) from exc
 
@@ -85,6 +99,23 @@ def download_media(platform: str, url: str, output_dir: Path, max_height: int | 
     if not video.is_file() or video.stat().st_size == 0:
         raise ArchiveError("download_incomplete", "下载没有生成完整的 mp4 文件", retryable=True)
     return video
+
+
+def download_audio(platform: str, url: str, output_dir: Path) -> Path:
+    """Fetch only the audio needed for ASR, without requiring an archive."""
+    ensure_archivable(platform)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    options = _ydl_options(platform, output_dir)
+    options.update(format="bestaudio[ext=m4a]/bestaudio/best", outtmpl=str(output_dir / "audio.%(ext)s"))
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            info = ydl.extract_info(url, download=True)
+            audio = Path(ydl.prepare_filename(info))
+    except Exception as exc:
+        raise ArchiveError("audio_download_failed", "下载转写所需音轨失败", retryable=True) from exc
+    if not audio.is_file() or audio.stat().st_size == 0:
+        raise ArchiveError("audio_download_incomplete", "未能取得完整音轨", retryable=True)
+    return audio
 
 
 def probe_media(path: Path) -> dict:
@@ -118,10 +149,12 @@ def probe_media(path: Path) -> dict:
 
 def validate_media(path: Path, expected_duration: float | None) -> dict:
     media = probe_media(path)
-    if media["duration"] <= 0:
+    if not math.isfinite(media["duration"]) or media["duration"] <= 0:
         raise ArchiveError("media_duration_invalid", "归档时长为 0，可能是空文件", retryable=True)
 
-    if expected_duration:
+    if expected_duration is not None:
+        if not math.isfinite(float(expected_duration)) or float(expected_duration) <= 0:
+            raise ArchiveError("media_duration_invalid", "原内容时长无效", retryable=True)
         tolerance = max(2.0, float(expected_duration) * 0.01)
         if abs(media["duration"] - float(expected_duration)) > tolerance:
             raise ArchiveError(
@@ -129,6 +162,18 @@ def validate_media(path: Path, expected_duration: float | None) -> dict:
                 "归档时长与原内容不符，可能只下载到预览片段",
                 retryable=True,
             )
+    # ffprobe can read the complete duration from an MP4 header even when half
+    # the media packets are missing. Decode both tracks before promising ready.
+    try:
+        decoded = subprocess.run(
+            ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
+             "-err_detect", "explode", "-i", str(path), "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"],
+            capture_output=True, timeout=max(1800, media["duration"] * 2),
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ArchiveError("media_decode_failed", "无法完成归档媒体解码校验", retryable=True) from exc
+    if decoded.returncode != 0:
+        raise ArchiveError("media_decode_failed", "归档媒体无法完整解码，文件可能损坏或截断", retryable=True)
     return media
 
 
@@ -235,9 +280,12 @@ def existing_archive(item_id: str, expected_duration: float | None) -> dict | No
     if not video.is_file() or not manifest_path.is_file():
         return None
     try:
-        media = validate_media(video, expected_duration)
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (ArchiveError, ValueError, OSError):
+        expected = manifest["files"]["media/video.mp4"]
+        if video.stat().st_size != expected["bytes"] or sha256_of(video) != expected["sha256"]:
+            return None
+        media = validate_media(video, expected_duration)
+    except (ArchiveError, ValueError, OSError, KeyError, TypeError):
         return None
     poster = final_dir / "media" / "poster.jpg"
     return {

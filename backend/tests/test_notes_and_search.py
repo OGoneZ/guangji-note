@@ -78,12 +78,15 @@ def _fake_gpt(markdown: str, answer: str = ""):
     return FakeFactory
 
 
-def test_transcript_requires_archive_for_speech_recognition(client, monkeypatch):
+def test_transcript_audio_download_failure_keeps_archive_independent(client, monkeypatch):
     item_id = client.post("/api/library/items", json={
         "url": "https://www.bilibili.com/video/BV1u9em63E2q", "title": "转写测试",
     }).json()["data"]["item"]["id"]
 
     monkeypatch.setattr(transcript_service, "platform_subtitles", lambda platform, url: None)
+    def fail_audio(*args):
+        raise RuntimeError("audio download failed")
+    monkeypatch.setattr(transcript_service.archive_service, "download_audio", fail_audio)
 
     job = client.post(f"/api/library/items/{item_id}/transcript").json()["data"]["job"]
     job_service.execute_job(job["id"])
@@ -91,7 +94,7 @@ def test_transcript_requires_archive_for_speech_recognition(client, monkeypatch)
     detail = client.get(f"/api/library/items/{item_id}").json()["data"]
     assert detail["transcript_status"] == "failed"
     jobs = client.get("/api/library/jobs", params={"item_id": item_id}).json()["data"]
-    assert jobs[0]["error_code"] == "archive_required"
+    assert jobs[0]["error_code"] == "transcription_failed"
     # Archive status is untouched by a transcript failure.
     assert detail["archive_status"] == "none"
 
