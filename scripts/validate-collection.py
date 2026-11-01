@@ -3,7 +3,7 @@
 
 Calls the configured ASR/summary services and downloads real media. Never uses
 or changes the production library. Temporary media is removed on completion.
-Usage: .venv/bin/python scripts/validate-collection.py <video URL> --report /tmp/report.json
+Usage: uv run --project backend python scripts/validate-collection.py <video URL> --report /tmp/report.json
 """
 import argparse
 from contextlib import asynccontextmanager

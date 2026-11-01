@@ -16,7 +16,7 @@
 
 | 路径 | 内容 | 主要命令 |
 |---|---|---|
-| `backend/` | Python 3.11 + FastAPI | `pip install -r requirements.txt && python main.py` |
+| `backend/` | Python 3.11 + FastAPI（uv 管理） | `uv sync && uv run python main.py` |
 | `guangji_frontend/` | React 19 + Vite | `pnpm install && pnpm dev` |
 | `guangji_extension/` | Vue 3 + Vite + WebExtension MV3 | `pnpm install && pnpm dev` |
 

@@ -28,6 +28,10 @@ build/
 *.tar
 *.egg-info/
 
+# uv 虚拟环境：容器内由 `uv sync` 生成，不从修改机复制
+.venv/
+backend/.venv/
+
 # 环境文件
 .env
 .env.local

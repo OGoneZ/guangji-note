@@ -18,7 +18,8 @@ def listening(port):
 
 
 for name, port, command, cwd in [
-    ('backend', 8483, [str(ROOT / '.venv/bin/python'), 'main.py'], ROOT / 'backend'),
+    # uv keeps the backend environment in backend/.venv (see backend/pyproject.toml).
+    ('backend', 8483, [str(ROOT / 'backend/.venv/bin/python'), 'main.py'], ROOT / 'backend'),
     ('frontend', 3015, ['npm', 'run', 'dev', '--', '--host', '127.0.0.1', '--strictPort'], ROOT / 'guangji_frontend'),
 ]:
     if listening(port):

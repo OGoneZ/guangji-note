@@ -21,11 +21,18 @@ ENV HF_ENDPOINT=https://hf-mirror.com
 
 WORKDIR /app
 
-# 先复制 requirements.txt 利用层缓存
-COPY ./backend/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -i ${PIP_INDEX} -r requirements.txt
+# uv 按 uv.lock 装依赖：这一层只随 pyproject.toml / uv.lock 变化。
+# 国内拉不到 ghcr.io 时，可先 pull 再重新 tag，或换自建镜像源。
+ENV UV_DEFAULT_INDEX=${PIP_INDEX} \
+    UV_PYTHON=3.11 \
+    UV_PROJECT_ENVIRONMENT=/app/.venv
+COPY --from=ghcr.io/astral-sh/uv:0.10.6 /uv /uvx /bin/
+COPY ./backend/pyproject.toml ./backend/uv.lock ./backend/.python-version /app/
+RUN uv sync --frozen --no-dev
 
-# 再复制应用代码（频繁变动不影响 pip 缓存层）
+# 再复制应用代码（频繁变动不影响依赖层缓存）
 COPY ./backend /app
 
+# 运行时直接用 uv 建好的虚拟环境，不再依赖 uv 本身
+ENV PATH="/app/.venv/bin:${PATH}"
 CMD ["python", "main.py"]

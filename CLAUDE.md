@@ -8,14 +8,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Development Commands
 
-### Backend (Python 3.11 + FastAPI)
+### Backend (Python 3.11 + FastAPI, uv)
 ```bash
 cd backend
-pip install -r requirements.txt
-python main.py                    # Starts on 0.0.0.0:8483
-pytest                            # Run tests in backend/tests/
-pytest tests/test_request_chunker.py::test_name   # Run a single test
+uv sync                           # 建 backend/.venv 并安装 uv.lock 锁定的依赖
+uv run python main.py             # Starts on 0.0.0.0:8483
+uv run pytest                     # Run tests in backend/tests/
+uv run pytest tests/test_request_chunker.py::test_name   # Run a single test
 ```
+新装/升级依赖用 `uv add <pkg>`、`uv add --dev <pkg>`（会同时更新 `pyproject.toml` 与 `uv.lock`）；不要手改 `uv.lock`。
 
 ### Frontend (React 19 + Vite + TypeScript)
 ```bash

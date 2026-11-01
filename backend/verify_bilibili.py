@@ -1,7 +1,7 @@
 """Run 广记 with platform subtitles first and remote ASR as fallback.
 
-Usage: ../.venv/bin/python verify_bilibili.py <Bilibili URL>
-Run from any directory; reads the repository-root .env. Results are resumable.
+Usage: uv run python verify_bilibili.py <Bilibili URL>
+Run from backend/; reads the repository-root .env. Results are resumable.
 """
 import argparse
 from dataclasses import asdict
