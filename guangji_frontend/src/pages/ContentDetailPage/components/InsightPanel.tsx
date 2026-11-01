@@ -21,6 +21,7 @@ type Tab = 'note' | 'transcript' | 'chapters' | 'ask'
 interface InsightPanelProps {
   item: ContentItemDetail
   onSeek: (seconds: number) => void
+  onJumpBlock?: (blockId: string) => void
 }
 
 function clock(seconds: number): string {
@@ -35,13 +36,14 @@ function clock(seconds: number): string {
 
 const PENDING = ['queued', 'running']
 
-export default function InsightPanel({ item, onSeek }: InsightPanelProps) {
+export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanelProps) {
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<Tab>('note')
   const [versionId, setVersionId] = useState('')
   const [question, setQuestion] = useState('')
   const [exchange, setExchange] = useState<{ role: 'user' | 'assistant'; content: string }[]>([])
   const [citations, setCitations] = useState<{ seconds: number; label: string }[]>([])
+  const [anchors, setAnchors] = useState<{ block_id: string; label: string }[]>([])
 
   const notePending = PENDING.includes(item.note_status)
   const transcriptPending = PENDING.includes(item.transcript_status)
@@ -104,6 +106,7 @@ export default function InsightPanel({ item, onSeek }: InsightPanelProps) {
     onSuccess: data => {
       setExchange(current => [...current, { role: 'assistant', content: data.answer }])
       setCitations(data.citations)
+      setAnchors(data.anchors ?? [])
     },
     onError: (err: { msg?: string }) => {
       setExchange(current => [...current, { role: 'assistant', content: err?.msg || '问答失败，请稍后再试' }])
@@ -319,16 +322,26 @@ export default function InsightPanel({ item, onSeek }: InsightPanelProps) {
               )}
             </div>
 
-            {citations.length > 0 && (
+            {(citations.length > 0 || anchors.length > 0) && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {citations.map(citation => (
                   <button
-                    key={citation.seconds}
+                    key={`t-${citation.seconds}`}
                     type="button"
                     onClick={() => onSeek(citation.seconds)}
                     className="lib-focus rounded bg-accent-wash px-1.5 py-0.5 text-[10px] tabular-nums text-accent hover:bg-accent-soft"
                   >
                     {citation.label}
+                  </button>
+                ))}
+                {anchors.map(anchor => (
+                  <button
+                    key={`b-${anchor.block_id}`}
+                    type="button"
+                    onClick={() => onJumpBlock?.(anchor.block_id)}
+                    className="lib-focus rounded bg-accent-wash px-1.5 py-0.5 text-[10px] text-accent hover:bg-accent-soft"
+                  >
+                    {anchor.label} 段落
                   </button>
                 ))}
               </div>
@@ -342,6 +355,7 @@ export default function InsightPanel({ item, onSeek }: InsightPanelProps) {
                 if (!text || askMutation.isPending) return
                 setExchange(current => [...current, { role: 'user', content: text }])
                 setCitations([])
+                setAnchors([])
                 setQuestion('')
                 askMutation.mutate(text)
               }}

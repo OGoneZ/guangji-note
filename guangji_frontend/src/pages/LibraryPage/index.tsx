@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, CheckSquare, LayoutGrid, List, Loader2, Plus, Search, SquareX } from 'lucide-react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import LibrarySelect from '@/components/library/LibrarySelect'
 import ContentCard from './components/ContentCard'
@@ -47,6 +47,7 @@ export default function LibraryPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [params, setParams] = useSearchParams()
+  const location = useLocation()
   const { preferences } = useViewPreferences()
 
   const nav = navFromParams(params)
@@ -198,6 +199,14 @@ export default function LibraryPage() {
 
   const facets = facetsQuery.data
   const items = useMemo(() => itemsQuery.data?.pages.flatMap(page => page.items) ?? [], [itemsQuery.data])
+
+  // Opening a card remembers where the user was, so "返回" can restore it.
+  useEffect(() => {
+    const target = new URLSearchParams(location.search).get('focus')
+    if (!target) return
+    const node = document.querySelector<HTMLElement>(`[data-item-id="${target}"] a`)
+    node?.focus()
+  }, [location.search])
   const resumable = resumeQuery.data?.items ?? []
   const isEmptyLibrary = facets?.total === 0 && !urlQuery
   const activeTitle = nav.type === 'collection' ? nav.name : NAV_TITLES[nav.type]?.title ?? '我的收藏'

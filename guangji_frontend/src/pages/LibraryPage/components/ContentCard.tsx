@@ -47,6 +47,7 @@ export default function ContentCard({
 
   return (
     <article
+      data-item-id={item.id}
       className={`group relative min-w-0 overflow-hidden rounded-[var(--radius-card)] border bg-paper transition-colors hover:border-line-strong ${
         selected ? 'border-accent ring-1 ring-accent/30' : 'border-line'
       } ${
@@ -78,7 +79,17 @@ export default function ContentCard({
         <Star className={`h-4 w-4 ${item.starred ? 'fill-[#e4c17e]' : ''}`} />
       </button>
 
-      <Link to={`/items/${item.id}`} className="lib-focus block focus-visible:rounded-[var(--radius-card)]">
+      <Link
+        to={`/items/${item.id}`}
+        onClick={() => {
+          // Remember the filtered/scrolled list so "返回收藏库" can restore it.
+          sessionStorage.setItem(
+            'guangji.library.back',
+            `${window.location.pathname}${window.location.search}`
+          )
+        }}
+        className="lib-focus block focus-visible:rounded-[var(--radius-card)]"
+      >
         <div className={isList ? 'flex w-full' : ''}>
           <div
             className={`relative overflow-hidden bg-line ${

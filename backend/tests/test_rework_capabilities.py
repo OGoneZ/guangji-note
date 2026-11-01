@@ -425,3 +425,31 @@ def test_trash_purge_removes_rows_and_files(client):
     assert client.get("/api/library/items", params={"trashed": "true"}).json()["data"]["items"] == []
     assert client.get(f"/api/library/items/{item_id}").status_code == 404
     assert not folder.exists()
+
+
+# --------------------------------------------------------------------------
+# 14. a failing note job must not hide an existing note version
+# --------------------------------------------------------------------------
+
+def test_failed_note_job_keeps_ready_status_when_version_exists(client, monkeypatch, provider):
+    item_id = _item(client, "https://www.bilibili.com/video/BV1u9em63E2q", "已有笔记")
+    _seed_transcript(item_id)
+    with SessionLocal() as db:
+        note_service.persist(db, item_id, {"markdown": "# 已有笔记\n\n- 正文", "model_name": "m"})
+        item = db.get(LibraryItem, item_id)
+        item.note_status = "ready"
+        db.commit()
+
+    # A retry that cannot succeed (unknown provider) must not flip the item to
+    # failed while the earlier note is still readable.
+    job = client.post(
+        f"/api/library/items/{item_id}/notes",
+        json={"provider_id": "does-not-exist"},
+    ).json()["data"]["job"]
+    job_service.execute_job(job["id"])
+
+    detail = client.get(f"/api/library/items/{item_id}").json()["data"]
+    assert detail["note_status"] == "ready", "旧笔记仍可读，状态不应变成 failed"
+    versions = client.get(f"/api/library/items/{item_id}/notes").json()["data"]
+    assert len(versions) == 1
+    assert client.get(f"/api/library/items/{item_id}/export/note").status_code == 200

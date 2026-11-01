@@ -148,6 +148,8 @@ export interface AskResult {
   answer: string
   model_name: string
   citations: { seconds: number; label: string }[]
+  /** Article answers cite paragraphs instead of timestamps. */
+  anchors?: { block_id: string; label: string }[]
   used_segments: number
   timestamps_trusted: boolean
 }

@@ -14,6 +14,7 @@ import {
   getArticle,
   getItem,
   listItemAssets,
+  listNotes,
   savePersonalNote,
   trashItem,
   updateItem,
@@ -68,6 +69,14 @@ export default function ContentDetailPage() {
     queryFn: () => listItemAssets(id),
     enabled: Boolean(id),
   })
+
+  const notesQuery = useQuery({
+    queryKey: ['library', 'notes', id],
+    queryFn: () => listNotes(id),
+    enabled: Boolean(id),
+    retry: false,
+  })
+  const hasNote = (notesQuery.data?.length ?? 0) > 0
 
   const { preferences } = useViewPreferences()
   const articleQuery = useQuery({
@@ -154,7 +163,11 @@ export default function ContentDetailPage() {
       <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-line bg-canvas/95 px-6 py-3 backdrop-blur">
         <button
           type="button"
-          onClick={() => navigate('/')}
+          onClick={() => {
+            // Return to the exact list view the user came from (filters + scroll).
+            const back = sessionStorage.getItem('guangji.library.back')
+            navigate(back && back.startsWith('/') ? back : '/')
+          }}
           className="lib-focus inline-flex items-center gap-2 rounded-md px-2 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -346,7 +359,7 @@ export default function ContentDetailPage() {
             <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
               <span className="text-muted">导出</span>
               {[
-                { kind: 'note', label: '笔记', ready: item.note_status === 'ready' },
+                { kind: 'note', label: '笔记', ready: hasNote },
                 { kind: 'transcript', label: '逐字稿', ready: item.transcript_status === 'ready' },
                 { kind: 'subtitles', label: '字幕', ready: item.transcript_status === 'ready' },
               ].map(entry =>
@@ -392,7 +405,15 @@ export default function ContentDetailPage() {
 
         <aside className={focus ? 'hidden' : 'min-w-0'}>
           <div className="mb-6 max-h-[520px] rounded-[var(--radius-card)] border border-line bg-paper p-4">
-            <InsightPanel item={item} onSeek={seekTo} />
+            <InsightPanel
+              item={item}
+              onSeek={seekTo}
+              onJumpBlock={blockId =>
+                window.dispatchEvent(
+                  new CustomEvent('library:jump-block', { detail: { blockId } })
+                )
+              }
+            />
           </div>
           <label htmlFor="personal-note" className="mb-1.5 block text-[12px] font-medium text-ink">
             自己的想法

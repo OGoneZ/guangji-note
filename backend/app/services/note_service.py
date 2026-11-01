@@ -70,7 +70,14 @@ def resolve_model(
     provider_id: str | None,
     model_name: str | None,
 ) -> tuple[ModelConfig, str]:
-    """Explicit choice wins; otherwise fall back to the first configured provider."""
+    """Explicit choice wins, then the saved defaults, then the first provider."""
+    from app.services.library_service import read_preferences
+
+    if not provider_id or not model_name:
+        preferences = read_preferences(db)
+        provider_id = provider_id or (preferences.get("note_provider_id") or None)
+        model_name = model_name or (preferences.get("note_model_name") or None)
+
     provider = None
     if provider_id:
         provider = ProviderService.get_provider_by_id(provider_id)
@@ -302,20 +309,32 @@ def ask(db: Session, item_id: str, question: str, *, history: list[dict] | None 
         raise NoteError("transcript_required", "需要先完成转写，才能基于内容回答", retryable=False)
 
     picked = _ranked_context(segments, question)
-    context = "\n".join(
-        f"[{_stamp(s.get('start', 0))}] {(s.get('text') or '').strip()}" for s in picked
-    )
+    is_article = source == "article-body"
+    if is_article:
+        # Articles have no timeline; cite paragraph numbers instead so the
+        # reader can still jump to the source sentence.
+        context = "\n".join(
+            f"[§{int(s.get('start', 0)) + 1}] {(s.get('text') or '').strip()}" for s in picked
+        )
+    else:
+        context = "\n".join(
+            f"[{_stamp(s.get('start', 0))}] {(s.get('text') or '').strip()}" for s in picked
+        )
     if not context.strip():
         raise NoteError("transcript_required", "这份内容还没有可用的转写文本", retryable=False)
 
     config, chosen = resolve_model(db, provider_id, model_name)
+    citation_rule = (
+        "必须用 [§段落号] 的形式标注引用来源"
+        if source == "article-body"
+        else "必须用 [mm:ss] 的形式标注引用来源"
+    )
     messages = [
         {
             "role": "system",
             "content": (
-                "你是内容助手。只根据给出的带时间戳的转写片段回答。"
-                "必须用 [mm:ss] 的形式标注引用来源，不要编造片段里没有的信息。"
-                "如果片段不足以回答，就直接说明资料不足。"
+                f"你是内容助手。只根据给出的带标注的片段回答。{citation_rule}，"
+                "不要编造片段里没有的信息。如果片段不足以回答，就直接说明资料不足。"
             ),
         },
         {"role": "user", "content": f"转写片段：\n{context}\n\n问题：{question}"},
@@ -343,12 +362,20 @@ def ask(db: Session, item_id: str, question: str, *, history: list[dict] | None 
         seen.add(total)
         citations.append({"seconds": total, "label": match.group(0).strip("[]")})
 
+    anchors = []
+    if is_article:
+        # §N maps back to the Nth available block of the snapshot.
+        for match in re.finditer(r"\[§(\d{1,4})\]", answer):
+            index = int(match.group(1)) - 1
+            if 0 <= index < len(segments):
+                anchors.append({"block_id": f"b{index + 1}", "label": match.group(0).strip("[]")})
+
     return {
         "answer": answer,
         "model_name": chosen,
-        # Only a real timeline can be seeked; article answers keep the text but
-        # drop the chips instead of offering a jump that goes nowhere.
+        # Only a real timeline can be seeked.
         "citations": citations if timestamps_trusted else [],
+        "anchors": anchors,
         "used_segments": len(picked),
         "timestamps_trusted": timestamps_trusted,
         "source": source,

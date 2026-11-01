@@ -273,7 +273,7 @@ onUnmounted(() => {
         </span>
       </div>
 
-      <button class="btn-primary" :disabled="!supported || submitting || !settings.providerId" @click="start">
+      <button class="btn-primary" :disabled="!supported || submitting" @click="start">
         {{ submitting ? '提交中…' : '生成笔记' }}
       </button>
     </fieldset>

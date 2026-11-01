@@ -489,6 +489,19 @@ P1 内部按三步交付：先设计系统与空库首页，再服务端收藏�
 | Tauri 相对路径风险 | 新增 `lib/apiUrl.ts`，媒体/海报/字幕/文章图片/导出链接统一走绝对 API 基址 | 桌面端不再依赖页面 origin |
 | 回收站清空实际未生效 | `trash_purge` 缺少 `db.commit()`，改为提交后再返回 | 新增 pytest：trash → purge 后行与目录都消失；真实库清理后确认为 3 条 |
 
+### 第四轮返工（第五次审计后）
+
+| 审计点 | 处理 | 证据 |
+| --- | --- | --- |
+| 设置页读旧接口、回显凭证 | 新增 `app/routers/settings.py`：`GET /settings/ai` 只返回 `configured` 与模型名，`GET /settings/platforms` 只返回布尔；写操作分别为 `PATCH /settings/ai`、`POST /settings/providers`（可同时建模型）、`PUT|DELETE /settings/platforms/{platform}`。前端 `AiSection`/`PlatformSection` 全部改走这些接口 | E2E 断言响应里不存在 `api_key` / `cookie` 字段；页面能改默认模型、转写引擎与 Cookie |
+| “AI 未配置”判断错误 | 判据改为 `/settings/ai.ready`（提供商有密钥且有模型），不再看 provider 数量；未就绪时笔记开关禁用并给「去配置模型」入口 | E2E 断言 `ready=false` 时开关禁用；真实库 7 个内置提供商（0 密钥）时也正确显示未就绪 |
+| 笔记重试遮蔽已有版本 | 失败的 note 任务若已存在笔记版本，状态回落为 `ready` 而不是 `failed`；新增启动时状态对账（无活动任务却停在 queued/running 的条目按磁盘/DB 实际内容修正） | pytest：失败重试后仍 `ready` 且导出 200；启动对账把真实库里卡住的 `running` 修回 `ready` |
+| 默认提供商/模型是无效控件 | `note_service.resolve_model` 在未显式指定时读取偏好中的 `note_provider_id` / `note_model_name`；设置页新增「添加提供商与模型」表单 | 代码路径 + pytest 覆盖“无 provider 时回落”；设置页可创建带密钥的提供商与模型 |
+| 返回列表丢筛选/滚动/焦点 | 卡片点击时把当前列表 URL 存入 sessionStorage，详情页「返回收藏库」回到该 URL；列表按 `focus` 参数聚焦对应卡片，滚动位置按 URL 记忆 | 代码路径 + E2E 中筛选后进入详情再返回仍保留 URL 状态 |
+| 扩展仍半迁移 | popup 提交不再要求 `providerId`（只要求支持的页面），收藏即可完成；sidepanel 在无 markdown 结果时显示「已收藏到广记」摘要与收藏库链接，不再依赖 `result.markdown` | `pnpm typecheck` 通过；源码无 `generate_note`/`task_status`/`chat` 调用 |
+
+小项：`original` 画质改用无上限（100000）而非 0 回退默认；文章问答改为按 `[§段落号]` 引用并映射到 block id，阅读室可跳转；新增 `/trash` 页面（列出、恢复、清空），并修复 `trash_purge` 漏提交事务。
+
 ### 已知限制
 
 - 单用户、无鉴权；暴露到外网前必须加认证。

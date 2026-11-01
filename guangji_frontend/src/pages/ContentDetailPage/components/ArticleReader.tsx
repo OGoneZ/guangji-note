@@ -152,6 +152,15 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
     onError: (err: { msg?: string }) => toast.error(err?.msg || '标记失败，请稍后再试'),
   })
 
+  useEffect(() => {
+    const onJump = (event: Event) => {
+      const detail = (event as CustomEvent<{ blockId: string }>).detail
+      if (detail?.blockId) scrollToBlock(detail.blockId)
+    }
+    window.addEventListener('library:jump-block', onJump as EventListener)
+    return () => window.removeEventListener('library:jump-block', onJump as EventListener)
+  })
+
   function scrollToBlock(blockId: string) {
     const node = containerRef.current?.querySelector<HTMLElement>(`[data-block="${blockId}"]`)
     node?.scrollIntoView({ block: 'center', behavior: 'smooth' })

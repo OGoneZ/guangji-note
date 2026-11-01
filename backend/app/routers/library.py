@@ -60,7 +60,9 @@ class CreateItemRequest(BaseModel):
     model_name: str | None = None
 
     def max_height(self) -> int | None:
-        return {"720p": 720, "1080p": 1080, "original": 0}.get(self.quality) or None
+        # "original" means "no cap": use a very high bound instead of 0, which
+        # would otherwise fall back to the default 1080p limit.
+        return {"720p": 720, "1080p": 1080, "original": 100000}.get(self.quality)
 
 
 class BulkRequest(BaseModel):

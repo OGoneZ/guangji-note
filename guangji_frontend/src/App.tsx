@@ -11,6 +11,7 @@ import LibraryPage from '@/pages/LibraryPage'
 import ContentDetailPage from '@/pages/ContentDetailPage'
 import SettingsPage from '@/pages/SettingsPage'
 import QueuePage from '@/pages/QueuePage'
+import TrashPage from '@/pages/TrashPage'
 
 // 非首屏页面使用 React.lazy 按需加载
 const Onboarding = lazy(() => import('@/pages/Onboarding'))
@@ -75,6 +76,7 @@ function App() {
               <Route index element={<LibraryPage />} />
               <Route path="items/:id" element={<ContentDetailPage />} />
               <Route path="queue" element={<QueuePage />} />
+              <Route path="trash" element={<TrashPage />} />
               <Route path="settings" element={<SettingsPage />} />
               <Route path="settings/system" element={<SettingPage />}>
                 <Route index element={<Navigate to="model" replace />} />

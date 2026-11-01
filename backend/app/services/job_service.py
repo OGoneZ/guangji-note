@@ -442,6 +442,16 @@ def _finish(
             current = _get_status(item, job.kind)
             if target is None and status == "canceled" and current != "ready":
                 target = "canceled"
+            if target == "failed" and job.kind == "note":
+                # A retry of an old failed job must not mask a note that is
+                # already readable; the version list stays the source of truth.
+                from app.db.models.library import NoteVersion
+
+                has_note = db.execute(
+                    select(NoteVersion.id).where(NoteVersion.item_id == job.item_id).limit(1)
+                ).first()
+                if has_note:
+                    target = "ready"
             if target:
                 _set_status(item, job.kind, target)
                 item.updated_at = utcnow()
@@ -569,9 +579,52 @@ def _execute_note(job_id: str) -> None:
                 message="生成笔记时出现未预期错误", archive_status="failed")
 
 
+def reconcile_statuses() -> int:
+    """Repair item statuses left mid-flight by a crash or kill.
+
+    A status of queued/running with no matching active job is stale: the row is
+    reset to what actually exists on disk/db instead of spinning forever.
+    """
+    from app.db.models.library import Asset, NoteVersion, Transcript
+
+    fixed = 0
+    with SessionLocal() as db:
+        for item in db.execute(select(LibraryItem)).scalars().all():
+            for kind, field in STATUS_FIELDS.items():
+                value = getattr(item, field)
+                if value not in ("queued", "running", "verifying"):
+                    continue
+                active = db.execute(
+                    select(Job.id).where(
+                        Job.item_id == item.id, Job.kind == kind, Job.status.in_(ACTIVE_STATUSES)
+                    ).limit(1)
+                ).first()
+                if active:
+                    continue
+                if kind == "archive":
+                    ready = db.execute(
+                        select(Asset.id).where(
+                            Asset.item_id == item.id, Asset.kind.in_(("video", "article")), Asset.status == "ready"
+                        ).limit(1)
+                    ).first()
+                elif kind == "transcript":
+                    ready = db.get(Transcript, item.id)
+                else:
+                    ready = db.execute(
+                        select(NoteVersion.id).where(NoteVersion.item_id == item.id).limit(1)
+                    ).first()
+                setattr(item, field, "ready" if ready else "none")
+                fixed += 1
+        db.commit()
+    return fixed
+
+
 async def worker_loop(stop: asyncio.Event) -> None:
     """Claim and run jobs until ``stop`` is set."""
     storage.purge_work_root()
+    repaired = reconcile_statuses()
+    if repaired:
+        logger.info(f"reconciled {repaired} stale item status(es) on startup")
     limit = storage.archive_concurrency()
     running: set[asyncio.Task] = set()
 

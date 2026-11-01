@@ -16,6 +16,7 @@ const showHistory = ref(false)
 const mindMapRef = ref<{ toPngBlob: () => Promise<Blob> } | null>(null)
 
 const isDone = computed(() => activeTask.value?.status === 'SUCCESS')
+const libraryUrl = computed(() => `${settings.value.backendUrl.replace(/\/$/, '')}/`)
 const isFailed = computed(() => activeTask.value?.status === 'FAILED')
 const isRunning = computed(() => !!activeTask.value && !isDone.value && !isFailed.value)
 
@@ -286,8 +287,17 @@ onUnmounted(() => {
 
       <!-- 内容区：占满剩余空间 -->
       <div class="flex-1 overflow-auto min-h-0">
+        <div v-if="isDone && !activeTask.result?.markdown" class="p-4 text-sm text-gray-700 flex flex-col gap-2">
+          <p class="font-medium">已收藏到广记</p>
+          <p class="text-xs text-gray-500">
+            {{ activeTask.message || '归档与笔记在收藏库里继续处理，可以随时打开查看。' }}
+          </p>
+          <a class="text-xs text-blue-600 underline" :href="libraryUrl" target="_blank" rel="noreferrer">
+            打开收藏库
+          </a>
+        </div>
         <MarkdownView
-          v-if="isDone && activeTask.result?.markdown && viewMode === 'markdown'"
+          v-else-if="isDone && activeTask.result?.markdown && viewMode === 'markdown'"
           :markdown="activeTask.result.markdown"
           :title="(activeTask.result.audio_meta as { title?: string } | undefined)?.title"
           :hide-actions="true"

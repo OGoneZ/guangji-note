@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Archive, Clock, FolderPlus, Grid2x2, ListChecks, Settings, Star } from 'lucide-react'
+import { Archive, Clock, FolderPlus, Grid2x2, ListChecks, Settings, Star, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import type { LibraryFacets } from '@/types/library'
 
@@ -181,6 +181,19 @@ export default function LibrarySidebar({
               }`}
             >
               {queueCounts.active + queueCounts.failed}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => navigate('/trash')}
+          className="lib-focus flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 text-[12px] text-[#5f6b62] hover:bg-[#e2e8df]"
+        >
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+          回收站
+          {facets && facets.trashed > 0 && (
+            <span className="ml-auto rounded bg-[#eef1eb] px-1.5 py-0.5 text-[10px] text-muted">
+              {facets.trashed}
             </span>
           )}
         </button>

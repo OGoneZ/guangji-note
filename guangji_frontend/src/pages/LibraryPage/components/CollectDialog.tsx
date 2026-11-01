@@ -13,7 +13,8 @@ import {
 } from '@/components/ui/dialog'
 import LibrarySelect from '@/components/library/LibrarySelect'
 import { createCollection, createItem, getPreferences } from '@/services/library'
-import { fetchModels, getProviderList } from '@/services/model'
+import { getAiSettings } from '@/services/settings'
+
 import type { LibraryCollection } from '@/types/library'
 
 interface CollectDialogProps {
@@ -24,11 +25,6 @@ interface CollectDialogProps {
   onCollected?: (itemId: string) => void
 }
 
-interface ProviderRow {
-  id: string
-  name: string
-  enabled?: number
-}
 
 const STYLES = [
   { value: '__default__', label: '默认风格' },
@@ -53,9 +49,9 @@ export default function CollectDialog({
 }: CollectDialogProps) {
   const queryClient = useQueryClient()
   const preferences = useQuery({ queryKey: ['library', 'preferences'], queryFn: getPreferences })
-  const providersQuery = useQuery({
-    queryKey: ['providers', 'list'],
-    queryFn: () => getProviderList({ silent: true }) as unknown as Promise<ProviderRow[]>,
+  const aiQuery = useQuery({
+    queryKey: ['settings', 'ai'],
+    queryFn: getAiSettings,
     enabled: open,
     retry: false,
   })
@@ -74,25 +70,19 @@ export default function CollectDialog({
   const [advanced, setAdvanced] = useState(false)
   const [error, setError] = useState('')
 
+  // "AI available" means a provider WITH a key and at least one model — the
+  // built-in provider list alone is not enough.
   const providers = useMemo(
-    () => (providersQuery.data ?? []).filter(provider => provider.enabled !== 0),
-    [providersQuery.data]
+    () => (aiQuery.data?.providers ?? []).filter(provider => provider.configured),
+    [aiQuery.data]
   )
-  const hasAi = providers.length > 0
+  const hasAi = Boolean(aiQuery.data?.ready)
 
-  const modelsQuery = useQuery({
-    queryKey: ['providers', 'models', providerId],
-    queryFn: async () => {
-      const response = (await fetchModels(providerId)) as unknown as {
-        data?: { models?: { data?: { id: string }[] } }
-        models?: { data?: { id: string }[] }
-      }
-      const rows = response?.data?.models?.data ?? response?.models?.data ?? []
-      return rows.map(row => String(row.id))
-    },
-    enabled: open && Boolean(providerId),
-    retry: false,
-  })
+  const models = useMemo(() => {
+    const chosen = providers.find(provider => provider.id === providerId)
+    if (chosen) return chosen.models
+    return [...new Set(providers.flatMap(provider => provider.models))]
+  }, [providers, providerId])
 
   useEffect(() => {
     if (!open) return
@@ -105,8 +95,8 @@ export default function CollectDialog({
     setNote((preferences.data?.note_on_collect ?? false) && hasAi)
     setStyle(preferences.data?.note_style ?? '')
     setQuality('')
-    setProviderId(providers[0]?.id ?? '')
-    setModelName('')
+    setProviderId(preferences.data?.note_provider_id || providers[0]?.id || '')
+    setModelName(preferences.data?.note_model_name || '')
     setAdvanced(false)
     setError('')
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -392,7 +382,7 @@ export default function CollectDialog({
                 onChange={value => setModelName(value === '__auto__' ? '' : value)}
                 options={[
                   { value: '__auto__', label: '自动选择第一个模型' },
-                  ...(modelsQuery.data ?? []).map(name => ({ value: name, label: name })),
+                  ...models.map(name => ({ value: name, label: name })),
                 ]}
               />
             </div>
