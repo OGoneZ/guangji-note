@@ -112,6 +112,7 @@ def list_items(
     note_status: str = "",
     starred: bool | None = None,
     later: bool | None = None,
+    in_progress: bool = False,
     trashed: bool = False,
     sort: Literal["new", "old"] = "new",
     cursor: str = "",
@@ -122,7 +123,7 @@ def list_items(
             db,
             q=q, kind=kind, platform=platform, collection_id=collection_id, tag=tag,
             archive_status=archive_status, note_status=note_status,
-            starred=starred, later=later, trashed=trashed, sort=sort,
+            starred=starred, later=later, in_progress=in_progress, trashed=trashed, sort=sort,
             cursor=cursor, limit=limit,
         )
     except lib.LibraryError as err:

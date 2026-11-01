@@ -458,6 +458,7 @@ def list_items(
     note_status: str = "",
     starred: bool | None = None,
     later: bool | None = None,
+    in_progress: bool = False,
     trashed: bool = False,
     sort: str = "new",
     cursor: str = "",
@@ -477,6 +478,29 @@ def list_items(
         stmt = stmt.where(LibraryItem.archive_status == archive_status)
     if note_status:
         stmt = stmt.where(LibraryItem.note_status == note_status)
+    if in_progress:
+        # "Continue watching/reading" must not depend on which page the item
+        # happens to be on, so it is a server-side filter.
+        progress = select(ItemProgress.item_id).where(
+            ItemProgress.position_seconds.is_not(None),
+            ItemProgress.position_seconds > 5,
+        )
+        started = {row[0] for row in db.execute(progress).all()}
+        resumed = []
+        for item_id in started:
+            row = db.execute(
+                select(ItemProgress.position_seconds).where(ItemProgress.item_id == item_id)
+            ).scalar_one_or_none()
+            duration = db.execute(
+                select(LibraryItem.duration_seconds).where(LibraryItem.id == item_id)
+            ).scalar_one_or_none()
+            if row is None:
+                continue
+            if duration and row >= float(duration) - 5:
+                continue  # finished: not "continue" material
+            resumed.append(item_id)
+        stmt = stmt.where(LibraryItem.id.in_(resumed) if resumed else false())
+
     if starred is not None:
         stmt = stmt.where(LibraryItem.starred.is_(starred))
     if later is not None:

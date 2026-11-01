@@ -103,6 +103,13 @@ export default function LibraryPage() {
     getNextPageParam: lastPage => lastPage.next_cursor ?? undefined,
   })
 
+  // Fetched separately so "continue" is never limited to the first page.
+  const resumeQuery = useQuery({
+    queryKey: ['library', 'resume'],
+    queryFn: () => listItems({ in_progress: true, limit: 2 }),
+    enabled: !urlQuery,
+  })
+
   const facetsQuery = useQuery({ queryKey: queryKeys.facets(), queryFn: getFacets })
   const collectionsQuery = useQuery({ queryKey: queryKeys.collections(), queryFn: listCollections })
 
@@ -130,14 +137,7 @@ export default function LibraryPage() {
 
   const facets = facetsQuery.data
   const items = useMemo(() => itemsQuery.data?.pages.flatMap(page => page.items) ?? [], [itemsQuery.data])
-  const resumable = useMemo(
-    () =>
-      items
-        .filter(item => (item.position_seconds ?? 0) > 5)
-        .filter(item => !item.duration_seconds || (item.position_seconds ?? 0) < item.duration_seconds - 5)
-        .slice(0, 2),
-    [items]
-  )
+  const resumable = resumeQuery.data?.items ?? []
   const isEmptyLibrary = facets?.total === 0 && !urlQuery
   const activeTitle = nav.type === 'collection' ? nav.name : NAV_TITLES[nav.type]?.title ?? '我的收藏'
   const activeHint = nav.type === 'collection' ? '这个收藏夹里的内容。' : NAV_TITLES[nav.type]?.hint ?? ''

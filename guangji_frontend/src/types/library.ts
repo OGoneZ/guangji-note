@@ -90,6 +90,8 @@ export interface LibraryFilters {
   tag?: string
   starred?: boolean
   later?: boolean
+  /** Only items with real, unfinished progress (continue row). */
+  in_progress?: boolean
   trashed?: boolean
   sort?: 'new' | 'old'
   limit?: number

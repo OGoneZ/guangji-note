@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Highlighter } from 'lucide-react'
 import toast from 'react-hot-toast'
 import type { ArticleBlock, ArticleSnapshot, ContentItemDetail } from '@/types/library'
+import type { Annotation } from '@/types/library'
 import { addAnnotation, listAnnotations, removeAnnotation, saveProgress } from '@/services/library'
 
 interface ArticleReaderProps {
@@ -64,7 +65,6 @@ function blockStyle(block: ArticleBlock, readingSize: 'normal' | 'large') {
 }
 
 export default function ArticleReader({ item, article, readingSize, focus }: ArticleReaderProps) {
-  const queryClient = useQueryClient()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [marking, setMarking] = useState(false)
   const restoringRef = useRef(false)
@@ -87,7 +87,13 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
     queryFn: () => listAnnotations(item.id),
     retry: false,
   })
-  const annotations = annotationsQuery.data ?? []
+  // Keep the highlight list in local state: refetching the whole list on every
+  // toggle replaces DOM nodes mid-interaction and makes the list flicker.
+  const [annotations, setAnnotations] = useState<Annotation[]>([])
+  useEffect(() => {
+    if (annotationsQuery.data) setAnnotations(annotationsQuery.data)
+  }, [annotationsQuery.data])
+
   const annotated = useMemo(
     () => new Map(annotations.map(entry => [entry.block_id, entry.id])),
     [annotations]
@@ -96,11 +102,22 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
   const annotationMutation = useMutation({
     mutationFn: async (block: ArticleBlock) => {
       const existing = annotated.get(block.id)
-      if (existing) return removeAnnotation(item.id, existing)
-      return addAnnotation(item.id, { block_id: block.id, quote: block.text.slice(0, 400) })
+      if (existing) {
+        await removeAnnotation(item.id, existing)
+        return { removed: existing }
+      }
+      const created = await addAnnotation(item.id, {
+        block_id: block.id,
+        quote: block.text.slice(0, 400),
+      })
+      return { created }
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['library', 'annotations', item.id] })
+    onSuccess: result => {
+      if ('removed' in result) {
+        setAnnotations(current => current.filter(entry => entry.id !== result.removed))
+      } else if (result.created) {
+        setAnnotations(current => [...current, result.created])
+      }
     },
     onError: (err: { msg?: string }) => toast.error(err?.msg || '标记失败，请稍后再试'),
   })
@@ -274,9 +291,13 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
                 </button>
                 <button
                   type="button"
-                  onClick={() => removeAnnotation(item.id, entry.id).then(() => {
-                    queryClient.invalidateQueries({ queryKey: ['library', 'annotations', item.id] })
-                  })}
+                  onClick={() => {
+                    setAnnotations(current => current.filter(row => row.id !== entry.id))
+                    void removeAnnotation(item.id, entry.id).catch(() => {
+                      setAnnotations(current => [...current, entry])
+                      toast.error('取消标记失败')
+                    })
+                  }}
                   aria-label="取消这条标记"
                   className="lib-focus shrink-0 text-muted hover:text-warn"
                 >
