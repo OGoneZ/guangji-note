@@ -41,6 +41,7 @@ export default function VideoWorkspace({ item, assets, focus, onToggleFocus, onR
 
   const video = assets.find(asset => asset.kind === 'video' && asset.status === 'ready')
   const poster = assets.find(asset => asset.kind === 'poster')
+  const subtitle = assets.find(asset => asset.kind === 'subtitle' && asset.status === 'ready')
 
   useEffect(() => {
     if (!onRegisterSeek) return
@@ -136,6 +137,15 @@ export default function VideoWorkspace({ item, assets, focus, onToggleFocus, onR
             setError('本地文件读取失败。请检查归档目录是否仍可访问，或重新发起归档。')
           }
         >
+          {subtitle && (
+            <track
+              kind="subtitles"
+              src={subtitle.url}
+              srcLang="zh"
+              label="字幕"
+              default
+            />
+          )}
           你的浏览器无法播放这个本地视频文件。
         </video>
       </div>

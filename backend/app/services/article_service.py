@@ -240,6 +240,7 @@ def extract(html: str, base_url: str) -> Extracted:
         or urlparse(base_url).path
     ).strip()
 
+    result.site = urlparse(base_url).hostname or ""
     author_meta = (
         soup.find("meta", attrs={"name": "author"})
         or soup.find("meta", attrs={"property": "article:author"})
@@ -247,7 +248,11 @@ def extract(html: str, base_url: str) -> Extracted:
     )
     if author_meta is not None:
         result.author = (author_meta.get("content") or author_meta.get_text(strip=True) or "").strip()
-    result.site = urlparse(base_url).hostname or ""
+    if not result.author:
+        # Many blogs only expose the publication name; better than an empty byline.
+        site_meta = soup.find("meta", attrs={"property": "og:site_name"})
+        if site_meta is not None:
+            result.author = (site_meta.get("content") or "").strip()
 
     container = _pick_container(soup)
     index = 0

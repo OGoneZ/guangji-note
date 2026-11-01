@@ -44,6 +44,23 @@ class CreateItemRequest(BaseModel):
     author: str = Field(default="", max_length=200)
     collection_ids: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
+    # Optional follow-up work requested at collection time. Both are independent
+    # of whether the item itself was created.
+    archive: bool = False
+    note: bool = False
+    style: str = Field(default="", max_length=120)
+
+
+class BulkRequest(BaseModel):
+    item_ids: list[str] = Field(min_length=1, max_length=200)
+    action: str
+    collection_id: str = ""
+
+
+class AnnotationRequest(BaseModel):
+    block_id: str = Field(min_length=1, max_length=32)
+    quote: str = Field(default="", max_length=2000)
+    note: str = Field(default="", max_length=2000)
 
 
 class UpdateItemRequest(BaseModel):
@@ -135,7 +152,27 @@ def create_item(body: CreateItemRequest, db: Session = Depends(get_db)):
         db.rollback()
         logger.exception("create_item failed")
         return JSONResponse(status_code=500, content={"code": "internal_error", "msg": "收藏失败，请稍后再试", "data": None})
-    return R.success(data={"item": item, "created": created}, msg="已加入收藏库" if created else "这条内容已在收藏库")
+    # Queue follow-up work only after the item exists. A failure here surfaces
+    # as a failed job, never as a lost collection.
+    jobs = []
+    if body.archive or body.note:
+        try:
+            if body.archive:
+                archive_job, _ = job_service.enqueue_archive(db, item["id"])
+                jobs.append(job_service.job_dto(archive_job))
+            if body.note:
+                note_job, _ = job_service.enqueue_note(
+                    db, item["id"], {"style": body.style, "provider_id": None, "model_name": None}
+                )
+                jobs.append(job_service.job_dto(note_job))
+            db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            logger.exception("enqueue follow-up jobs failed")
+    return R.success(
+        data={"item": item, "created": created, "jobs": jobs},
+        msg="已加入收藏库" if created else "这条内容已在收藏库",
+    )
 
 
 @router.get("/library/items/{item_id}")
@@ -531,3 +568,58 @@ def ask(item_id: str, body: AskRequest, db: Session = Depends(get_db)):
         status = 409 if err.code == "transcript_required" else 400
         return JSONResponse(status_code=status, content={"code": err.code, "msg": err.message, "data": None})
     return R.success(data=data)
+
+
+# --------------------------------------------------------------------------
+# chapters, highlights and bulk organisation
+# --------------------------------------------------------------------------
+
+@router.get("/library/items/{item_id}/chapters")
+def get_chapters(item_id: str, db: Session = Depends(get_db)):
+    try:
+        lib.get_item(db, item_id)
+    except lib.LibraryError as err:
+        return failure(err)
+    return R.success(data=note_service.chapters(db, item_id))
+
+
+@router.get("/library/items/{item_id}/annotations")
+def list_annotations(item_id: str, db: Session = Depends(get_db)):
+    try:
+        lib.get_item(db, item_id)
+    except lib.LibraryError as err:
+        return failure(err)
+    return R.success(data=lib.list_annotations(db, item_id))
+
+
+@router.post("/library/items/{item_id}/annotations")
+def create_annotation(item_id: str, body: AnnotationRequest, db: Session = Depends(get_db)):
+    try:
+        data = lib.add_annotation(db, item_id, block_id=body.block_id, quote=body.quote, note=body.note)
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    return R.success(data=data, msg="已标记为重点")
+
+
+@router.delete("/library/items/{item_id}/annotations/{annotation_id}")
+def remove_annotation(item_id: str, annotation_id: str, db: Session = Depends(get_db)):
+    try:
+        lib.delete_annotation(db, item_id, annotation_id)
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    return R.success(msg="已取消标记")
+
+
+@router.post("/library/items/bulk")
+def bulk(body: BulkRequest, db: Session = Depends(get_db)):
+    try:
+        data = lib.bulk_update(db, body.item_ids, body.action, body.collection_id)
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    return R.success(data=data, msg=f"已更新 {data.get('updated', 0)} 条收藏")

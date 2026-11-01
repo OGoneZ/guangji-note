@@ -341,8 +341,13 @@ def _archive_article(job_id: str, item_id: str, url: str, platform: str, title: 
         if job is None or item is None:
             return
         article = published["article"]
-        item.title = item.title or article["title"]
-        item.author = item.author or article["author"]
+        # create_item stores the URL as a placeholder title until the page is
+        # fetched, so a URL-shaped title is not a real user choice.
+        stored_title = (item.title or "").strip()
+        if not stored_title or stored_title.startswith(("http://", "https://")):
+            item.title = (article.get("title") or stored_title or item.canonical_url)[:500]
+        if not (item.author or "").strip():
+            item.author = (article.get("author") or "")[:200]
         item.reading_seconds = article["reading_seconds"]
         item.archive_status = "ready"
         item.source_status = "accessible"
@@ -476,8 +481,14 @@ def _execute_transcript(job_id: str) -> None:
     try:
         _set_stage(job_id, "transcribing", "running")
         payload = transcript_service.transcribe(item, platform, url)
+        subtitle_path = None
+        if payload.get("timestamps_trusted"):
+            subtitle_path = transcript_service.write_vtt(item_id, payload.get("segments") or [])
+
         with SessionLocal() as db:
             transcript_service.persist(db, item_id, payload)
+            if subtitle_path is not None:
+                _upsert_asset(db, item_id, "subtitle", subtitle_path, {})
             job = db.get(Job, job_id)
             item = db.get(LibraryItem, item_id)
             if job is None or item is None:

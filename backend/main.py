@@ -69,6 +69,19 @@ async def lifespan(app: FastAPI):
 
         logger.info("[startup 5/5] 启动完成，等待请求")
 
+        # Search index is derived data: rebuild it so items created before the
+        # FTS migration (or after a restore) are searchable too.
+        try:
+            from app.db.engine import SessionLocal
+            from app.services.library_service import reindex_search
+
+            with SessionLocal() as _db:
+                _count = reindex_search(_db)
+                _db.commit()
+            logger.info(f"           检索索引已重建：{_count} 条")
+        except Exception:
+            logger.exception("           检索索引重建失败，搜索将回退为 LIKE")
+
         # Library archive worker: claims queued jobs from SQLite and runs them
         # outside the request path.
         import asyncio

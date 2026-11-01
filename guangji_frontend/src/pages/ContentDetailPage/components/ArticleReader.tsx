@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Highlighter } from 'lucide-react'
+import toast from 'react-hot-toast'
 import type { ArticleBlock, ArticleSnapshot, ContentItemDetail } from '@/types/library'
-import { saveProgress } from '@/services/library'
+import { addAnnotation, listAnnotations, removeAnnotation, saveProgress } from '@/services/library'
 
 interface ArticleReaderProps {
   item: ContentItemDetail
@@ -61,7 +64,9 @@ function blockStyle(block: ArticleBlock, readingSize: 'normal' | 'large') {
 }
 
 export default function ArticleReader({ item, article, readingSize, focus }: ArticleReaderProps) {
+  const queryClient = useQueryClient()
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const [marking, setMarking] = useState(false)
   const restoringRef = useRef(false)
   const lastSavedRef = useRef<string>('')
 
@@ -77,6 +82,34 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
     return null
   }, [])
 
+  const annotationsQuery = useQuery({
+    queryKey: ['library', 'annotations', item.id],
+    queryFn: () => listAnnotations(item.id),
+    retry: false,
+  })
+  const annotations = annotationsQuery.data ?? []
+  const annotated = useMemo(
+    () => new Map(annotations.map(entry => [entry.block_id, entry.id])),
+    [annotations]
+  )
+
+  const annotationMutation = useMutation({
+    mutationFn: async (block: ArticleBlock) => {
+      const existing = annotated.get(block.id)
+      if (existing) return removeAnnotation(item.id, existing)
+      return addAnnotation(item.id, { block_id: block.id, quote: block.text.slice(0, 400) })
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['library', 'annotations', item.id] })
+    },
+    onError: (err: { msg?: string }) => toast.error(err?.msg || '标记失败，请稍后再试'),
+  })
+
+  function scrollToBlock(blockId: string) {
+    const node = containerRef.current?.querySelector<HTMLElement>(`[data-block="${blockId}"]`)
+    node?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }
+
   const headings = useMemo(
     () => article.blocks.filter(block => block.type === 'heading').slice(0, 12),
     [article.blocks]
@@ -87,7 +120,7 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
       const key = `${anchor.block ?? ''}:${(anchor.offset ?? 0).toFixed(2)}`
       if (!force && key === lastSavedRef.current) return
       lastSavedRef.current = key
-      void saveProgress(item.id, { anchor }).catch(() => undefined)
+      void saveProgress(item.id, { anchor: { ...anchor } }).catch(() => undefined)
     },
     [item.id]
   )
@@ -213,6 +246,47 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
           </>
         )}
 
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setMarking(value => !value)}
+            aria-pressed={marking}
+            className={`lib-focus inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border px-3 py-1.5 text-[11px] ${
+              marking ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-paper text-ink-soft'
+            }`}
+          >
+            <Highlighter className="h-3.5 w-3.5" aria-hidden="true" />
+            {marking ? '点击段落标记 / 取消' : '标记重点'}
+          </button>
+          <span className="text-[11px] text-muted">{annotations.length} 处标记</span>
+        </div>
+
+        {annotations.length > 0 && (
+          <ol className="mt-3 flex flex-col gap-1.5 rounded-md bg-[#f0f4ec] p-3">
+            {annotations.map(entry => (
+              <li key={entry.id} className="flex items-start gap-2 text-[11px] leading-relaxed text-[#4c5c50]">
+                <button
+                  type="button"
+                  onClick={() => scrollToBlock(entry.block_id)}
+                  className="lib-focus min-w-0 flex-1 text-left hover:text-accent"
+                >
+                  {entry.quote || entry.block_id}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeAnnotation(item.id, entry.id).then(() => {
+                    queryClient.invalidateQueries({ queryKey: ['library', 'annotations', item.id] })
+                  })}
+                  aria-label="取消这条标记"
+                  className="lib-focus shrink-0 text-muted hover:text-warn"
+                >
+                  取消
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+
         <div className="mt-7">
           {article.blocks.map(block => {
             if (block.type === 'image') {
@@ -232,7 +306,15 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
             }
             if (block.type === 'heading') {
               return (
-                <h2 key={block.id} data-block={block.id} style={blockStyle(block, readingSize)} className="text-ink">
+                <h2
+                  key={block.id}
+                  data-block={block.id}
+                  style={blockStyle(block, readingSize)}
+                  onClick={marking ? () => annotationMutation.mutate(block) : undefined}
+                  className={`text-ink ${annotated.has(block.id) ? 'border-l-2 border-accent pl-3' : ''} ${
+                    marking ? 'cursor-pointer hover:bg-accent-wash' : ''
+                  }`}
+                >
                   {block.text}
                 </h2>
               )
@@ -259,7 +341,15 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
               )
             }
             return (
-              <p key={block.id} data-block={block.id} style={blockStyle(block, readingSize)}>
+              <p
+                key={block.id}
+                data-block={block.id}
+                style={blockStyle(block, readingSize)}
+                onClick={marking ? () => annotationMutation.mutate(block) : undefined}
+                className={`${annotated.has(block.id) ? 'border-l-2 border-accent bg-accent-wash pl-3' : ''} ${
+                  marking ? 'cursor-pointer hover:bg-accent-wash' : ''
+                }`}
+              >
                 {block.text}
               </p>
             )

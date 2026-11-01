@@ -1,22 +1,26 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { addProvider, addModel, testConnection, getProviderList, updateProviderById } from '@/services/model'
-import { getTranscriberConfig, updateTranscriberConfig } from '@/services/transcriber'
+import { updateTranscriberConfig } from '@/services/transcriber'
 import logo from '@/assets/icon.svg'
 
 // 后端 R.error / ProviderError 的形状是 { code, msg, data }，没有 .message。
 // 直接 ${e} 会渲染成 [object Object]，这里统一抽取可读文案。
-function errText(e: any): string {
+function errText(e: unknown): string {
   if (!e) return '未知错误'
   if (typeof e === 'string') return e
-  return e.msg || e.message || JSON.stringify(e)
+  if (typeof e === 'object') {
+    const payload = e as { msg?: string; message?: string }
+    return payload.msg || payload.message || JSON.stringify(e)
+  }
+  return String(e)
 }
 
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
 // 后端连通性自检不走共享 axios（会弹 toast），用裸 fetch 避免启动期 toast 叠堆
 function getBackendBase(): string {
-  const fromEnv = (import.meta as any).env?.VITE_API_BASE_URL as string | undefined
+  const fromEnv = import.meta.env?.VITE_API_BASE_URL as string | undefined
   return ((fromEnv && fromEnv.length > 0) ? fromEnv : '/api').replace(/\/$/, '')
 }
 async function pingBackend(): Promise<boolean> {
@@ -62,7 +66,7 @@ const Onboarding = () => {
   const [apiKey, setApiKey] = useState('')
   const [baseUrl, setBaseUrl] = useState('https://api.openai.com/v1')
   const [modelName, setModelName] = useState('gpt-4o-mini')
-  const [providerId, setProviderId] = useState<string | null>(null)
+  const [, setProviderId] = useState<string | null>(null)
   const [savingProvider, setSavingProvider] = useState(false)
 
   // step 3
@@ -142,7 +146,7 @@ const Onboarding = () => {
       // 「找到那个已存在的同名供应商 → 更新它的 key / base_url」而不是新建。
       // 这些调用都带 silent:true —— 撞名是预期内的，不弹全局红 toast。
       try {
-        const res: any = await addProvider({
+        const res = await addProvider({
           name,
           api_key: apiKey.trim(),
           base_url: baseUrl.trim(),
@@ -152,11 +156,11 @@ const Onboarding = () => {
         pid = (res?.data ?? res) as string | undefined
         if (!pid) throw new Error('后端未返回 provider id')
       }
-      catch (addErr: any) {
+      catch (addErr) {
         const msg = errText(addErr)
         if (!msg.includes('已存在')) throw addErr
         // 撞名：复用已存在的同名供应商
-        const list: any[] = (await getProviderList({ silent: true })) || []
+        const list = ((await getProviderList({ silent: true })) as { id?: string; name?: string }[] | undefined) || []
         const existing = list.find(p => p?.name === name)
         if (!existing?.id) throw new Error(`供应商「${name}」已存在但无法定位，请换个名字`)
         pid = existing.id
@@ -174,7 +178,7 @@ const Onboarding = () => {
       try {
         await addModel({ provider_id: pid!, model_name: modelName.trim() }, { silent: true })
       }
-      catch (modelErr: any) {
+      catch (modelErr) {
         const msg = errText(modelErr)
         if (!msg.includes('已存在')) throw modelErr
         // 模型已存在，直接继续
@@ -182,12 +186,12 @@ const Onboarding = () => {
 
       // 测试连通（失败不阻断流程，让用户自己决定继续）
       try { await testConnection({ id: pid!, model: modelName.trim() }, { silent: true }) }
-      catch (e: any) {
+      catch (e) {
         console.warn('测试连接失败：', errText(e))
       }
       next()
     }
-    catch (e: any) {
+    catch (e) {
       setError(`保存失败：${errText(e)}`)
     }
     finally {
@@ -204,10 +208,10 @@ const Onboarding = () => {
       await updateTranscriberConfig({
         transcriber_type: transcriberType,
         ...(needsSize ? { whisper_model_size: 'tiny' } : {}),
-      } as any)
+      } as unknown as Parameters<typeof updateTranscriberConfig>[0])
       next()
     }
-    catch (e: any) {
+    catch (e) {
       setError(`保存失败：${errText(e)}`)
     }
     finally {

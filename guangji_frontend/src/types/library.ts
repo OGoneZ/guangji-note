@@ -43,6 +43,8 @@ export interface ContentItem {
   source_url: string
   tags: string[]
   collections: ContentCollection[]
+  /** Present on list responses; enough for the continue row. */
+  position_seconds?: number | null
 }
 
 export interface ContentProgress {
@@ -100,11 +102,26 @@ export interface CreateItemInput {
   author?: string
   collection_ids?: string[]
   tags?: string[]
+  /** Optional follow-up work queued together with the collection. */
+  archive?: boolean
+  note?: boolean
+  style?: string
+}
+
+export interface QueuedJob {
+  id: string
+  item_id: string
+  kind: string
+  status: string
+  stage: string
+  error_code: string
+  error_message: string
 }
 
 export interface CreateItemResult {
   item: ContentItemDetail
   created: boolean
+  jobs: QueuedJob[]
 }
 
 export interface ArticleBlock {
@@ -127,3 +144,25 @@ export interface ArticleSnapshot {
   text_chars: number
   blocks: ArticleBlock[]
 }
+
+export interface Chapter {
+  start: number
+  end: number
+  title: string
+}
+
+export interface Annotation {
+  id: string
+  block_id: string
+  quote: string
+  note: string
+  created_at: string | null
+}
+
+export type BulkAction =
+  | 'trash'
+  | 'restore'
+  | 'star'
+  | 'later'
+  | 'add_collection'
+  | 'remove_collection'

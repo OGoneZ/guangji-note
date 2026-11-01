@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { Star } from 'lucide-react'
+import { Check, Star } from 'lucide-react'
 import type { ContentItem } from '@/types/library'
 import CoverArt from './CoverArt'
 import { ArchiveBadge, NoteBadge } from './StatusBadge'
@@ -30,17 +30,42 @@ interface ContentCardProps {
   item: ContentItem
   view: 'grid' | 'list'
   onToggleStar: (item: ContentItem) => void
+  selectable?: boolean
+  selected?: boolean
+  onSelect?: (id: string) => void
 }
 
-export default function ContentCard({ item, view, onToggleStar }: ContentCardProps) {
+export default function ContentCard({
+  item,
+  view,
+  onToggleStar,
+  selectable = false,
+  selected = false,
+  onSelect,
+}: ContentCardProps) {
   const isList = view === 'list'
 
   return (
     <article
-      className={`group relative min-w-0 overflow-hidden rounded-[var(--radius-card)] border border-line bg-paper transition-colors hover:border-line-strong ${
+      className={`group relative min-w-0 overflow-hidden rounded-[var(--radius-card)] border bg-paper transition-colors hover:border-line-strong ${
+        selected ? 'border-accent ring-1 ring-accent/30' : 'border-line'
+      } ${
         isList ? 'flex min-h-[150px]' : ''
       }`}
     >
+      {selectable && (
+        <button
+          type="button"
+          onClick={() => onSelect?.(item.id)}
+          aria-pressed={selected}
+          aria-label={selected ? `取消选择：${item.title}` : `选择：${item.title}`}
+          className={`lib-focus absolute left-2.5 top-2.5 z-10 grid h-8 w-8 place-items-center rounded-md border ${
+            selected ? 'border-accent bg-accent text-white' : 'border-line bg-white/90 text-transparent'
+          }`}
+        >
+          <Check className="h-4 w-4" aria-hidden="true" />
+        </button>
+      )}
       <button
         type="button"
         onClick={() => onToggleStar(item)}

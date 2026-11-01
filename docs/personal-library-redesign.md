@@ -434,9 +434,28 @@ P1 内部按三步交付：先设计系统与空库首页，再服务端收藏�
 - 真实转写（remote-asr，81 段，时间戳可信）→ 真实模型笔记（2316 字）→ 问答 4 条引用全部落在 346.7 s 时长内；逐字稿点击跳转落到 204.7 s。
 - 归档失败 / 转写失败 / 笔记失败互不影响；笔记重试不重跑下载（归档文件 mtime 不变）。
 
+
+### 返工记录（审计后补齐）
+
+审计指出的 8 项缺口已全部处理，实现与验证证据：
+
+| 缺口 | 处理 | 证据 |
+| --- | --- | --- |
+| FTS 索引未回填 | `library_service.reindex_search()` + 启动时重建；`0002` 保持触发器 | 真实库中 `道德经`/`wikipedia` 均命中；pytest `test_reindex_makes_pre_existing_items_searchable` |
+| 文章标题仍是 URL | 归档成功时，URL 形状的占位标题被提取标题替换；作者回退到 `og:site_name` | 真实库标题变为「每周分享第 59 期」「Personal knowledge management…」；pytest 覆盖 |
+| 缺章节 / 字幕 / 高亮 / 批量 | `note_service.chapters`（仅可信时间戳）、`transcript_service.write_vtt` + `subtitle` 资产 + `<track>`、`annotations` 表与端点、`POST /library/items/bulk` | 浏览器实测：字幕轨道挂载、章节跳转到 247.6s、标记段落生成 1 处并可从列表回跳、批量选择 2 条执行成功 |
+| 设置页仍在说“未接入” | 改为读取 `/library/storage` 的真实归档目录、占用、剩余空间与画质上限 | 页面显示真实 `/…/archive` 与 1080p；旧占位文案已删除 |
+| 收集弹窗过于简陋 | 增加「保存本地副本」「同时生成 AI 笔记」独立开关、笔记风格高级项、新建收藏夹；`POST /library/items` 接受 `archive/note/style` 并返回 `jobs` | 实测只勾选笔记时仅排队 note 任务 |
+| 旧 API / 旧工作区运行时依赖 | 移除 `note` / `chat` 路由挂载；删除 `pages/HomePage`、`layouts/HomeLayout`、`store/taskStore`、`store/chatStore`、`hooks/useTaskPolling`、`services/note.ts`、`services/chat.ts` | `create_app` 仅剩 provider/model/config/library；`App.tsx` 无轮询与旧 store 引用 |
+| 列表状态未进 URL、翻页无效 | `q/kind/platform/sort/layout` 全部写入 query；改用 `useInfiniteQuery` + `next_cursor` 真翻页；新增「继续观看 / 阅读」行（列表 DTO 返回 `position_seconds`） | 刷新后 URL 与输入框保持一致；继续观看行渲染成功 |
+| typecheck 失败 | 统一 `ApiClient` 返回类型、修掉遗留 store 与表单的类型/未使用项；`skipLibCheck` N/A，升级 `react-markdown@10` + `remark-gfm@4` 解决 React 19 JSX 命名空间冲突 | `tsc --noEmit` 0 error；`pnpm lint` 0 error；`pnpm build` 通过 |
+
+文章现在也能生成笔记并问答（正文即语料，`timestamps_trusted=false`，因此不给可跳转引用）。
+
 ### 已知限制
 
 - 单用户、无鉴权；暴露到外网前必须加认证。
+- 章节按 4 分钟窗口从转写聚合，不是人工编排的章节；需要精细章节时应改为模型生成或手工编辑。
 - 文章支持公开静态页；公众号等动态页仍需专门适配。
 - 笔记/问答依赖已配置的 provider + model；未配置时返回明确错误，不编造答案。
 - `models.provider_id` 仍是历史整数列，`_first_model_name` 做了兼容回退；统一它属于 P5。

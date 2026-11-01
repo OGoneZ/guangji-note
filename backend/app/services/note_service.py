@@ -19,6 +19,7 @@ from app.gpt.gpt_factory import GPTFactory
 from app.models.gpt_model import GPTSource
 from app.models.model_config import ModelConfig
 from app.models.transcriber_model import TranscriptSegment
+from app.services import article_service
 from app.services.provider import ProviderService
 from app.utils.logger import get_logger
 
@@ -113,19 +114,49 @@ def resolve_model(
 # notes
 # --------------------------------------------------------------------------
 
-def _segments(db: Session, item_id: str) -> list[TranscriptSegment]:
+def _article_segments(item_id: str) -> list[dict]:
+    """Articles have no timeline; use their blocks as the text source."""
+    article = article_service.load_article(item_id)
+    if not article:
+        return []
+    blocks = [
+        {"start": float(index), "end": float(index + 1), "text": block.get("text") or ""}
+        for index, block in enumerate(article.get("blocks") or [])
+        if block.get("type") != "image" and (block.get("text") or "").strip()
+    ]
+    return blocks
+
+
+def context_segments(db: Session, item_id: str) -> tuple[list[dict], bool, str]:
+    """(segments, timestamps_trusted, source) — transcript first, article blocks next."""
     record = db.get(Transcript, item_id)
-    if record is None or not record.full_text.strip():
-        raise NoteError("transcript_required", "需要先完成转写，才能生成笔记", retryable=False)
-    try:
-        raw = json.loads(record.segments)
-    except ValueError:
-        raw = []
-    segments = [TranscriptSegment(start=float(s.get("start", 0)), end=float(s.get("end", 0)),
-                                  text=s.get("text", "")) for s in raw if s.get("text")]
+    if record is not None and record.full_text.strip():
+        try:
+            raw = json.loads(record.segments)
+        except ValueError:
+            raw = []
+        segments = [
+            {"start": float(seg.get("start", 0)), "end": float(seg.get("end", 0)),
+             "text": seg.get("text", "")}
+            for seg in raw if seg.get("text")
+        ]
+        if not segments:
+            segments = [{"start": 0.0, "end": 0.0, "text": record.full_text}]
+        return segments, bool(record.timestamps_trusted), record.source or "transcript"
+
+    item = db.get(LibraryItem, item_id)
+    if item is not None and item.kind == "article":
+        blocks = _article_segments(item_id)
+        if blocks:
+            return blocks, False, "article-body"
+    return [], False, ""
+
+
+def _segments(db: Session, item_id: str) -> list[TranscriptSegment]:
+    segments, _trusted, _source = context_segments(db, item_id)
     if not segments:
-        segments = [TranscriptSegment(start=0, end=0, text=record.full_text)]
-    return segments
+        raise NoteError("transcript_required", "需要先完成转写，才能生成笔记", retryable=False)
+    return [TranscriptSegment(start=s["start"], end=s["end"], text=s["text"]) for s in segments]
 
 
 def generate(db: Session, item_id: str, *, style: str = "",
@@ -266,17 +297,13 @@ def ask(db: Session, item_id: str, question: str, *, history: list[dict] | None 
     if not question:
         raise NoteError("question_empty", "请输入问题", retryable=False)
 
-    record = db.get(Transcript, item_id)
-    if record is None:
+    segments, timestamps_trusted, source = context_segments(db, item_id)
+    if not segments:
         raise NoteError("transcript_required", "需要先完成转写，才能基于内容回答", retryable=False)
-    try:
-        segments = json.loads(record.segments)
-    except ValueError:
-        segments = []
 
-    context_segments = _ranked_context(segments, question)
+    picked = _ranked_context(segments, question)
     context = "\n".join(
-        f"[{_stamp(s.get('start', 0))}] {(s.get('text') or '').strip()}" for s in context_segments
+        f"[{_stamp(s.get('start', 0))}] {(s.get('text') or '').strip()}" for s in picked
     )
     if not context.strip():
         raise NoteError("transcript_required", "这份内容还没有可用的转写文本", retryable=False)
@@ -319,7 +346,49 @@ def ask(db: Session, item_id: str, question: str, *, history: list[dict] | None 
     return {
         "answer": answer,
         "model_name": chosen,
-        "citations": citations,
-        "used_segments": len(context_segments),
-        "timestamps_trusted": bool(record.timestamps_trusted),
+        # Only a real timeline can be seeked; article answers keep the text but
+        # drop the chips instead of offering a jump that goes nowhere.
+        "citations": citations if timestamps_trusted else [],
+        "used_segments": len(picked),
+        "timestamps_trusted": timestamps_trusted,
+        "source": source,
     }
+
+
+# --------------------------------------------------------------------------
+# chapters
+# --------------------------------------------------------------------------
+
+CHAPTER_SECONDS = 240
+
+
+def chapters(db: Session, item_id: str) -> list[dict]:
+    """Group the transcript into seekable chapters.
+
+    Derived from the real timeline only: without trusted timestamps a chapter
+    list would offer jumps that go nowhere, so it stays empty.
+    """
+    segments, trusted, _source = context_segments(db, item_id)
+    if not trusted or not segments:
+        return []
+
+    ordered = sorted(segments, key=lambda seg: seg.get("start", 0))
+    total = float(ordered[-1].get("end") or ordered[-1].get("start") or 0)
+    if total <= 0:
+        return []
+
+    buckets: list[dict] = []
+    for index, segment in enumerate(ordered):
+        start = float(segment.get("start") or 0)
+        bucket_index = int(start // CHAPTER_SECONDS)
+        text = (segment.get("text") or "").strip()
+        if not buckets or buckets[-1]["index"] != bucket_index:
+            title = text[:40] if text else f"第 {len(buckets) + 1} 段"
+            buckets.append({"index": bucket_index, "start": start, "title": title})
+    for position, bucket in enumerate(buckets):
+        bucket["end"] = buckets[position + 1]["start"] if position + 1 < len(buckets) else total
+    return [
+        {"start": round(b["start"], 1), "end": round(b["end"], 1), "title": b["title"]}
+        for b in buckets
+        if b["end"] > b["start"]
+    ]

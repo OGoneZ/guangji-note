@@ -33,13 +33,17 @@ const DownloaderForm = () => {
 
   useEffect(() => {
     const loadCookie = async () => {
+      if (!id) {
+        setLoading(false)
+        return
+      }
       setLoading(true) // 🔁 切换平台时显示 loading
       try {
-        const res = await getDownloaderCookie(id)
+        const res = (await getDownloaderCookie(id)) as unknown as { cookie?: string } | undefined
         const cookie = res?.cookie || ''
         form.reset({ cookie }) // ✅ 正确重置表单值
-      } catch (e) {
-        toast.error('加载 Cookie 失败: ' + e)
+      } catch (error) {
+        toast.error('加载 Cookie 失败: ' + String(error))
         form.reset({ cookie: '' }) // ❗失败时也要清空旧值
       } finally {
         setLoading(false)
@@ -49,14 +53,18 @@ const DownloaderForm = () => {
     if (id) loadCookie()
   }, [id]) // 🔁 每当 id 变化时触发
 
-  const onSubmit = async values => {
+  const onSubmit = async (values: { cookie?: string }) => {
+    if (!id) {
+      toast.error('缺少平台标识')
+      return
+    }
     try {
       await updateDownloaderCookie({
         platform: id,
         cookie: String(values.cookie),
       })
       toast.success('保存成功')
-    } catch (e) {
+    } catch {
       toast.error('保存失败')
     }
   }

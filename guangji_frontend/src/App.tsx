@@ -1,7 +1,6 @@
 import './App.css'
 import { lazy, Suspense, useEffect } from 'react'
 import { BrowserRouter, HashRouter, Navigate, Routes, Route } from 'react-router-dom'
-import { useTaskPolling } from '@/hooks/useTaskPolling.ts'
 import { useCheckBackend } from '@/hooks/useCheckBackend.ts'
 import { systemCheck } from '@/services/system.ts'
 import BackendInitDialog from '@/components/BackendInitDialog'
@@ -34,7 +33,6 @@ const TranscriberPage = lazy(() => import('@/pages/SettingPage/transcriber.tsx')
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'))
 
 function App() {
-  useTaskPolling(3000) // 每 3 秒轮询一次
   const { loading, initialized, failed, lastError, retry } = useCheckBackend()
 
   // 在后端初始化完成后执行系统检查

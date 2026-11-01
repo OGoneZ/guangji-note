@@ -1,15 +1,23 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { LayoutGrid, List, Loader2, Plus, Search } from 'lucide-react'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowRight, CheckSquare, LayoutGrid, List, Loader2, Plus, Search, SquareX } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
+import toast from 'react-hot-toast'
 import LibrarySelect from '@/components/library/LibrarySelect'
 import ContentCard from './components/ContentCard'
 import CollectDialog from './components/CollectDialog'
 import LibrarySidebar, { type LibraryNav } from './components/LibrarySidebar'
-import { createCollection, getFacets, listCollections, listItems, updateItem } from '@/services/library'
+import {
+  bulkAction,
+  createCollection,
+  getFacets,
+  listCollections,
+  listItems,
+  updateItem,
+} from '@/services/library'
 import { queryKeys } from '@/lib/queryClient'
 import { useViewPreferences } from '@/hooks/useViewPreferences'
-import type { ContentItem, ItemKind } from '@/types/library'
+import type { ContentItem, ItemKind, LibraryFilters } from '@/types/library'
 
 const NAV_TITLES: Record<string, { title: string; hint: string }> = {
   all: { title: '留住每一次发现', hint: '视频、文章与自己的思考，在这里慢慢连接。' },
@@ -37,25 +45,45 @@ export default function LibraryPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [params, setParams] = useSearchParams()
-
-  const nav = navFromParams(params)
-  const [search, setSearch] = useState(params.get('q') ?? '')
-  const [debouncedSearch, setDebouncedSearch] = useState(search)
-  const [kind, setKind] = useState<'' | ItemKind>((params.get('kind') as ItemKind) ?? '')
-  const [platform, setPlatform] = useState(params.get('platform') ?? '')
-  const [sort, setSort] = useState<'new' | 'old'>('new')
-  const [layout, setLayout] = useState<'grid' | 'list'>('grid')
-  const [collectOpen, setCollectOpen] = useState(false)
   const { preferences } = useViewPreferences()
 
+  const nav = navFromParams(params)
+  const kind = (params.get('kind') ?? '') as '' | ItemKind
+  const platform = params.get('platform') ?? ''
+  const sort = (params.get('sort') ?? 'new') as 'new' | 'old'
+  const layout = (params.get('layout') ?? 'grid') as 'grid' | 'list'
+  const urlQuery = params.get('q') ?? ''
+
+  const [search, setSearch] = useState(urlQuery)
+  const [collectOpen, setCollectOpen] = useState(false)
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [selected, setSelected] = useState<string[]>([])
+
+  // Keep the input in sync when the URL changes (back/forward navigation).
+  useEffect(() => setSearch(urlQuery), [urlQuery])
+
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 250)
+    const timer = window.setTimeout(() => {
+      const next = search.trim()
+      if (next === urlQuery) return
+      updateParams({ q: next || null })
+    }, 250)
     return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search])
 
-  const filters = useMemo(
+  function updateParams(patch: Record<string, string | null>) {
+    const next = new URLSearchParams(params)
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null || value === '') next.delete(key)
+      else next.set(key, value)
+    }
+    setParams(next, { replace: true })
+  }
+
+  const filters: LibraryFilters = useMemo(
     () => ({
-      q: debouncedSearch,
+      q: urlQuery,
       kind,
       platform,
       sort,
@@ -63,15 +91,18 @@ export default function LibraryPage() {
       starred: nav.type === 'starred' ? true : undefined,
       archive_status: nav.type === 'archived' ? 'ready' : '',
       collection_id: nav.type === 'collection' ? nav.id : '',
-      limit: 60,
+      limit: 24,
     }),
-    [debouncedSearch, kind, platform, sort, nav]
+    [urlQuery, kind, platform, sort, nav]
   )
 
-  const itemsQuery = useQuery({
-    queryKey: queryKeys.items(filters),
-    queryFn: () => listItems(filters),
+  const itemsQuery = useInfiniteQuery({
+    queryKey: queryKeys.items(filters as Record<string, unknown>),
+    initialPageParam: '',
+    queryFn: ({ pageParam }) => listItems({ ...filters, cursor: pageParam as string }),
+    getNextPageParam: lastPage => lastPage.next_cursor ?? undefined,
   })
+
   const facetsQuery = useQuery({ queryKey: queryKeys.facets(), queryFn: getFacets })
   const collectionsQuery = useQuery({ queryKey: queryKeys.collections(), queryFn: listCollections })
 
@@ -85,44 +116,70 @@ export default function LibraryPage() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['library'] }),
   })
 
-  function applyNav(next: LibraryNav) {
-    const nextParams = new URLSearchParams()
-    if (next.type === 'collection') {
-      nextParams.set('view', `collection:${next.id}`)
-      nextParams.set('name', next.name)
-    } else if (next.type !== 'all') {
-      nextParams.set('view', next.type)
-    }
-    setParams(nextParams, { replace: true })
-  }
+  const bulkMutation = useMutation({
+    mutationFn: (payload: { action: Parameters<typeof bulkAction>[1]; collectionId?: string }) =>
+      bulkAction(selected, payload.action, payload.collectionId ?? ''),
+    onSuccess: result => {
+      toast.success(`已更新 ${result.updated} 条收藏`)
+      setSelected([])
+      setSelectionMode(false)
+      queryClient.invalidateQueries({ queryKey: ['library'] })
+    },
+    onError: (err: { msg?: string }) => toast.error(err?.msg || '批量操作失败'),
+  })
 
   const facets = facetsQuery.data
-  const items = itemsQuery.data?.items ?? []
-  const isEmptyLibrary = facets?.total === 0 && !debouncedSearch
-  const activeTitle =
-    nav.type === 'collection'
-      ? nav.name
-      : NAV_TITLES[nav.type]?.title ?? '我的收藏'
+  const items = useMemo(() => itemsQuery.data?.pages.flatMap(page => page.items) ?? [], [itemsQuery.data])
+  const resumable = useMemo(
+    () =>
+      items
+        .filter(item => (item.position_seconds ?? 0) > 5)
+        .filter(item => !item.duration_seconds || (item.position_seconds ?? 0) < item.duration_seconds - 5)
+        .slice(0, 2),
+    [items]
+  )
+  const isEmptyLibrary = facets?.total === 0 && !urlQuery
+  const activeTitle = nav.type === 'collection' ? nav.name : NAV_TITLES[nav.type]?.title ?? '我的收藏'
   const activeHint = nav.type === 'collection' ? '这个收藏夹里的内容。' : NAV_TITLES[nav.type]?.hint ?? ''
 
   const platformOptions = [
     { value: '__all__', label: '所有来源' },
-    ...(facets?.platforms ?? []).map(p => ({
-      value: p.platform,
-      label: `${p.platform === 'web' ? '网页' : p.platform}（${p.count}）`,
+    ...(facets?.platforms ?? []).map(entry => ({
+      value: entry.platform,
+      label: `${entry.platform === 'web' ? '网页' : entry.platform}（${entry.count}）`,
     })),
   ]
   const sortOptions = [
     { value: 'new', label: '最近收藏' },
     { value: 'old', label: '最早收藏' },
   ]
+  const folderOptions = (collectionsQuery.data ?? []).map(entry => ({ value: entry.id, label: entry.name }))
+
+  function toggleSelected(id: string) {
+    setSelected(current => (current.includes(id) ? current.filter(v => v !== id) : [...current, id]))
+  }
 
   return (
     <div className="flex h-screen bg-canvas text-ink">
       <LibrarySidebar
         nav={nav}
         facets={facets}
-        onNavigate={applyNav}
+        onNavigate={next => {
+          const nextParams = new URLSearchParams()
+          if (next.type === 'collection') {
+            nextParams.set('view', `collection:${next.id}`)
+            nextParams.set('name', next.name)
+          } else if (next.type !== 'all') {
+            nextParams.set('view', next.type)
+          }
+          if (kind) nextParams.set('kind', kind)
+          if (platform) nextParams.set('platform', platform)
+          if (urlQuery) nextParams.set('q', urlQuery)
+          if (sort !== 'new') nextParams.set('sort', sort)
+          if (layout !== 'grid') nextParams.set('layout', layout)
+          setSelected([])
+          setParams(nextParams, { replace: true })
+        }}
         onCreateCollection={async name => {
           await collectionMutation.mutateAsync(name)
         }}
@@ -134,12 +191,26 @@ export default function LibraryPage() {
             <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
             <input
               value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="搜索标题、作者、标签…"
+              onChange={event => setSearch(event.target.value)}
+              placeholder="搜索标题、正文、笔记…"
               aria-label="搜索收藏"
               className="lib-focus w-full max-w-[520px] bg-transparent text-[13px] text-ink placeholder:text-muted"
             />
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectionMode(value => !value)
+              setSelected([])
+            }}
+            aria-pressed={selectionMode}
+            className={`lib-focus inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] border px-3 py-2 text-[12px] ${
+              selectionMode ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-paper text-ink-soft'
+            }`}
+          >
+            {selectionMode ? <SquareX className="h-4 w-4" /> : <CheckSquare className="h-4 w-4" />}
+            批量整理
+          </button>
           <button
             type="button"
             onClick={() => setCollectOpen(true)}
@@ -149,6 +220,54 @@ export default function LibraryPage() {
             收集内容
           </button>
         </header>
+
+        {selectionMode && (
+          <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent-soft px-8 py-2.5 text-[12px]">
+            <span className="text-ink-soft">已选择 {selected.length} 条</span>
+            <div className="w-[180px]">
+              <LibrarySelect
+                ariaLabel="加入收藏夹"
+                variant="filter"
+                value=""
+                placeholder="加入收藏夹…"
+                options={folderOptions}
+                onChange={value => {
+                  if (!selected.length) {
+                    toast.error('请先选择内容')
+                    return
+                  }
+                  bulkMutation.mutate({ action: 'add_collection', collectionId: value })
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              disabled={!selected.length}
+              onClick={() => bulkMutation.mutate({ action: 'later' })}
+              className="lib-focus rounded-md border border-line bg-paper px-2.5 py-1.5 disabled:opacity-50"
+            >
+              稍后看
+            </button>
+            <button
+              type="button"
+              disabled={!selected.length}
+              onClick={() => bulkMutation.mutate({ action: 'trash' })}
+              className="lib-focus rounded-md border border-line bg-paper px-2.5 py-1.5 text-warn disabled:opacity-50"
+            >
+              移入回收站
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelected([])
+                setSelectionMode(false)
+              }}
+              className="lib-focus ml-auto text-muted hover:text-ink"
+            >
+              退出
+            </button>
+          </div>
+        )}
 
         <div className="lib-scroll flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1500px] px-8 py-7">
@@ -178,6 +297,37 @@ export default function LibraryPage() {
               </section>
             ) : (
               <>
+                {resumable.length > 0 && !urlQuery && (
+                  <section aria-label="继续观看和阅读" className="mb-7 grid gap-4 md:grid-cols-2">
+                    {resumable.map(item => {
+                      const percent = item.duration_seconds
+                        ? Math.min(100, ((item.position_seconds ?? 0) / item.duration_seconds) * 100)
+                        : 0
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => navigate(`/items/${item.id}`)}
+                          className="lib-focus flex items-center gap-4 rounded-[var(--radius-card)] border border-line bg-paper p-3 text-left hover:border-line-strong"
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[10px] text-accent">
+                              {item.kind === 'video' ? '继续观看' : '继续阅读'}
+                            </span>
+                            <span className="mt-0.5 block truncate text-[13px] font-medium text-ink">
+                              {item.title}
+                            </span>
+                            <span className="mt-1.5 block h-[3px] w-full max-w-[180px] overflow-hidden rounded bg-line">
+                              <span className="block h-full bg-accent" style={{ width: `${percent}%` }} />
+                            </span>
+                          </span>
+                          <ArrowRight className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+                        </button>
+                      )
+                    })}
+                  </section>
+                )}
+
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                   <h2 className="flex items-baseline gap-2.5 text-[15px] font-semibold text-ink">
                     {nav.type === 'collection' ? '这个收藏夹' : '我的收藏'}
@@ -188,14 +338,14 @@ export default function LibraryPage() {
                   </h2>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <div className="flex gap-0.5 rounded-md bg-transparent" role="tablist" aria-label="内容类型">
+                    <div className="flex gap-0.5" role="tablist" aria-label="内容类型">
                       {KIND_TABS.map(tab => (
                         <button
                           key={tab.value || 'all'}
                           type="button"
                           role="tab"
                           aria-selected={kind === tab.value}
-                          onClick={() => setKind(tab.value)}
+                          onClick={() => updateParams({ kind: tab.value || null })}
                           className={`lib-focus rounded-md px-3 py-1.5 text-[12px] transition-colors ${
                             kind === tab.value
                               ? 'bg-accent-soft font-semibold text-accent'
@@ -211,14 +361,14 @@ export default function LibraryPage() {
                       variant="filter"
                       ariaLabel="来源"
                       value={platform || '__all__'}
-                      onChange={value => setPlatform(value === '__all__' ? '' : value)}
+                      onChange={value => updateParams({ platform: value === '__all__' ? null : value })}
                       options={platformOptions}
                     />
                     <LibrarySelect
                       variant="filter"
                       ariaLabel="排序"
                       value={sort}
-                      onChange={value => setSort(value as 'new' | 'old')}
+                      onChange={value => updateParams({ sort: value === 'new' ? null : value })}
                       options={sortOptions}
                     />
 
@@ -227,7 +377,7 @@ export default function LibraryPage() {
                         <button
                           key={option}
                           type="button"
-                          onClick={() => setLayout(option)}
+                          onClick={() => updateParams({ layout: option === 'grid' ? null : option })}
                           aria-pressed={layout === option}
                           aria-label={option === 'grid' ? '网格视图' : '列表视图'}
                           className={`lib-focus grid h-6 w-7 place-items-center rounded ${
@@ -271,20 +421,24 @@ export default function LibraryPage() {
                         key={item.id}
                         item={item}
                         view={layout}
+                        selectable={selectionMode}
+                        selected={selected.includes(item.id)}
+                        onSelect={toggleSelected}
                         onToggleStar={target => starMutation.mutate(target)}
                       />
                     ))}
                   </div>
                 )}
 
-                {itemsQuery.data?.next_cursor && (
+                {itemsQuery.hasNextPage && (
                   <div className="mt-6 text-center">
                     <button
                       type="button"
-                      onClick={() => itemsQuery.refetch()}
-                      className="lib-focus rounded-[var(--radius-control)] border border-line bg-paper px-4 py-2 text-[12px] text-ink-soft hover:bg-accent-soft"
+                      onClick={() => itemsQuery.fetchNextPage()}
+                      disabled={itemsQuery.isFetchingNextPage}
+                      className="lib-focus rounded-[var(--radius-control)] border border-line bg-paper px-4 py-2 text-[12px] text-ink-soft hover:bg-accent-soft disabled:opacity-60"
                     >
-                      更新列表
+                      {itemsQuery.isFetchingNextPage ? '正在加载…' : '加载更多'}
                     </button>
                   </div>
                 )}

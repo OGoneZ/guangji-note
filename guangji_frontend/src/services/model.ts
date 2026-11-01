@@ -11,15 +11,15 @@ export const getProviderList = async (opts?: CallOpts) => {
 export const getProviderById = async (id: string) => {
   return await request.get(`/get_provider_by_id/${id}`)
 }
-export const updateProviderById = async (data: any, opts?: CallOpts) => {
+export const updateProviderById = async (data: unknown, opts?: CallOpts) => {
   return await request.post('/update_provider', data, cfg(opts))
 }
 
-export const addProvider = async (data: any, opts?: CallOpts) => {
+export const addProvider = async (data: unknown, opts?: CallOpts) => {
   return await request.post('/add_provider', data, cfg(opts))
 }
 
-export const testConnection = async (data: any, opts?: CallOpts) => {
+export const testConnection = async (data: unknown, opts?: CallOpts) => {
   return await request.post('/connect_test', data, cfg(opts))
 }
 

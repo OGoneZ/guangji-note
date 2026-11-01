@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Link2 } from 'lucide-react'
+import { ArrowRight, Archive, FolderPlus, Link2, Sparkles } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   Dialog,
@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import LibrarySelect from '@/components/library/LibrarySelect'
-import { createItem } from '@/services/library'
+import { createCollection, createItem } from '@/services/library'
 import type { LibraryCollection } from '@/types/library'
 
 interface CollectDialogProps {
@@ -21,6 +21,13 @@ interface CollectDialogProps {
   defaultCollectionId?: string
   onCollected?: (itemId: string) => void
 }
+
+const STYLES = [
+  { value: '', label: '默认风格' },
+  { value: '结构化笔记', label: '结构化笔记', description: '分点列出核心结论与论据' },
+  { value: '简明摘要', label: '简明摘要', description: '用几段话讲清内容主线' },
+  { value: '学习卡片', label: '学习卡片', description: '按知识点拆成问答形式' },
+]
 
 export default function CollectDialog({
   open,
@@ -33,6 +40,10 @@ export default function CollectDialog({
   const [url, setUrl] = useState('')
   const [title, setTitle] = useState('')
   const [collectionId, setCollectionId] = useState(defaultCollectionId)
+  const [archive, setArchive] = useState(true)
+  const [note, setNote] = useState(false)
+  const [style, setStyle] = useState('')
+  const [advanced, setAdvanced] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -40,6 +51,10 @@ export default function CollectDialog({
       setUrl('')
       setTitle('')
       setCollectionId(defaultCollectionId)
+      setArchive(true)
+      setNote(false)
+      setStyle('')
+      setAdvanced(false)
       setError('')
     }
   }, [open, defaultCollectionId])
@@ -48,13 +63,25 @@ export default function CollectDialog({
     mutationFn: createItem,
     onSuccess: data => {
       queryClient.invalidateQueries({ queryKey: ['library'] })
-      toast.success(data.created ? '已加入收藏库' : '这条内容已在收藏库')
+      const queued = data.jobs.length
+        ? `，已排队 ${data.jobs.length} 个任务`
+        : ''
+      toast.success(
+        data.created ? `已加入收藏库${queued}` : `这条内容已在收藏库${queued}`
+      )
       onOpenChange(false)
       onCollected?.(data.item.id)
     },
-    onError: (err: { msg?: string }) => {
-      setError(err?.msg || '收藏失败，请稍后再试')
+    onError: (err: { msg?: string }) => setError(err?.msg || '收藏失败，请稍后再试'),
+  })
+
+  const folderMutation = useMutation({
+    mutationFn: createCollection,
+    onSuccess: created => {
+      queryClient.invalidateQueries({ queryKey: ['library', 'collections'] })
+      setCollectionId(created.id)
     },
+    onError: (err: { msg?: string }) => setError(err?.msg || '创建收藏夹失败'),
   })
 
   function submit() {
@@ -68,22 +95,25 @@ export default function CollectDialog({
       url: value,
       title: title.trim(),
       collection_ids: collectionId ? [collectionId] : [],
+      archive,
+      note,
+      style,
     })
   }
 
   const collectionOptions = [
     { value: '__none__', label: '未分类' },
-    ...collections.map(c => ({ value: c.id, label: c.name })),
+    ...collections.map(entry => ({ value: entry.id, label: entry.name })),
   ]
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0 border-line bg-paper p-6 sm:max-w-[560px]">
+      <DialogContent className="gap-0 border-line bg-paper p-6 sm:max-w-[580px]">
         <DialogHeader className="gap-1 text-left">
           <span className="text-[11px] font-semibold tracking-[2px] text-accent">保存有用的内容</span>
           <DialogTitle className="text-[22px] font-semibold text-ink">收进你的收藏库</DialogTitle>
           <DialogDescription className="text-[12px] text-muted">
-            先收藏，再慢慢消化。本地归档和 AI 笔记可以之后单独补做。
+            收藏立刻生效；归档和笔记是可选动作，失败也不会让收藏消失。
           </DialogDescription>
         </DialogHeader>
 
@@ -97,12 +127,12 @@ export default function CollectDialog({
               id="collect-url"
               autoFocus
               value={url}
-              onChange={e => {
-                setUrl(e.target.value)
+              onChange={event => {
+                setUrl(event.target.value)
                 setError('')
               }}
-              onKeyDown={e => {
-                if (e.key === 'Enter') submit()
+              onKeyDown={event => {
+                if (event.key === 'Enter') submit()
               }}
               placeholder="粘贴视频或文章链接"
               aria-invalid={Boolean(error)}
@@ -125,7 +155,7 @@ export default function CollectDialog({
             <input
               id="collect-title"
               value={title}
-              onChange={e => setTitle(e.target.value)}
+              onChange={event => setTitle(event.target.value)}
               maxLength={500}
               placeholder="留空则先用链接"
               className="lib-focus w-full rounded-[var(--radius-control)] border border-line bg-[#fafcf8] px-3 py-2.5 text-[13px] text-ink placeholder:text-[#a5b0a3]"
@@ -133,17 +163,100 @@ export default function CollectDialog({
           </div>
           <div>
             <span className="mb-1.5 block text-[12px] font-medium text-ink">收藏夹</span>
-            <LibrarySelect
-              ariaLabel="收藏夹"
-              value={collectionId || '__none__'}
-              onChange={value => setCollectionId(value === '__none__' ? '' : value)}
-              options={collectionOptions}
-            />
+            <div className="flex gap-1.5">
+              <div className="min-w-0 flex-1">
+                <LibrarySelect
+                  ariaLabel="收藏夹"
+                  value={collectionId || '__none__'}
+                  onChange={value => setCollectionId(value === '__none__' ? '' : value)}
+                  options={collectionOptions}
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const name = window.prompt('新建收藏夹名称')
+                  if (name?.trim()) folderMutation.mutate(name.trim())
+                }}
+                aria-label="新建收藏夹"
+                className="lib-focus grid h-[42px] w-[42px] shrink-0 place-items-center rounded-[var(--radius-control)] border border-line text-muted hover:bg-accent-soft"
+              >
+                <FolderPlus className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
 
+        <fieldset className="mt-4 grid gap-2">
+          <legend className="sr-only">同时执行的动作</legend>
+          <label
+            className={`flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-control)] border p-3 ${
+              archive ? 'border-[#a9bda3] bg-[#f3f7ee]' : 'border-line'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={archive}
+              onChange={event => setArchive(event.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-accent)]"
+            />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-1.5 text-[12px] font-medium text-ink">
+                <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                保存本地副本
+              </span>
+              <span className="mt-0.5 block text-[10px] leading-relaxed text-muted">
+                视频保存完整媒体，文章保存正文与图片；只有校验通过才会显示“已归档”。
+              </span>
+            </span>
+          </label>
+
+          <label
+            className={`flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-control)] border p-3 ${
+              note ? 'border-[#a9bda3] bg-[#f3f7ee]' : 'border-line'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={note}
+              onChange={event => setNote(event.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-accent)]"
+            />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-1.5 text-[12px] font-medium text-ink">
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                同时生成 AI 笔记
+              </span>
+              <span className="mt-0.5 block text-[10px] leading-relaxed text-muted">
+                需要先有转写文本；没有配置模型时会明确报错，不会假装生成。
+              </span>
+            </span>
+          </label>
+        </fieldset>
+
+        <button
+          type="button"
+          onClick={() => setAdvanced(value => !value)}
+          aria-expanded={advanced}
+          className="lib-focus mt-3 self-start text-[11px] text-muted underline-offset-2 hover:text-accent hover:underline"
+        >
+          {advanced ? '收起高级选项' : '高级选项（笔记风格）'}
+        </button>
+
+        {advanced && (
+          <div className="mt-2">
+            <span className="mb-1.5 block text-[12px] font-medium text-ink">笔记风格</span>
+            <LibrarySelect
+              ariaLabel="笔记风格"
+              value={style || '__default__'}
+              onChange={value => setStyle(value === '__default__' ? '' : value)}
+              options={[{ value: '__default__', label: '默认风格' }, ...STYLES.filter(s => s.value)]}
+            />
+          </div>
+        )}
+
         <p className="mt-4 rounded-md bg-[#f0f4ec] px-3 py-2.5 text-[11px] leading-relaxed text-[#6f7d6a]">
-          收藏不依赖 AI 配置。链接暂不支持自动下载时，仍会先保存为收藏，不会丢失。
+          暂时不支持自动下载的来源，也会先保存为收藏，不会丢失。
         </p>
 
         <DialogFooter className="mt-5 gap-2 sm:justify-end">

@@ -14,7 +14,7 @@ const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 // 直接用 fetch 而非 utils/request 的共享 axios：那个 axios 装了全局 toast 拦截器，
 // 启动期每次 /sys_check 失败都会弹一个红色 toast，2s 一次轮询会叠出十几个。
 function getBackendBase(): string {
-  const fromEnv = (import.meta as any).env?.VITE_API_BASE_URL as string | undefined
+  const fromEnv = import.meta.env?.VITE_API_BASE_URL as string | undefined
   return ((fromEnv && fromEnv.length > 0) ? fromEnv : '/api').replace(/\/$/, '')
 }
 

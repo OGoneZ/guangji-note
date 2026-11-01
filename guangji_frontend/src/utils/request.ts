@@ -1,7 +1,8 @@
-import axios, { AxiosInstance, AxiosResponse } from 'axios';
+import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from 'axios';
 import toast from 'react-hot-toast'
 
 // 统一响应类型
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- legacy envelope: payload shape varies per endpoint
 export interface IResponse<T = any> {
   code: number;
   msg: string;
@@ -21,14 +22,26 @@ declare module 'axios' {
 
 const baseURL = import.meta.env.VITE_API_BASE_URL;
 
+// 拦截器已经把响应解包成 data，所以对外暴露的方法直接返回业务数据，
+// 而不是 AxiosResponse。这里的类型声明与运行行为保持一致。
+/* eslint-disable @typescript-eslint/no-explicit-any -- generic HTTP boundary: callers supply T */
+export interface ApiClient {
+  get<T = any>(url: string, config?: AxiosRequestConfig): Promise<T>
+  post<T = any>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
+  put<T = any>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
+  patch<T = any>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
+  delete<T = any>(url: string, config?: AxiosRequestConfig): Promise<T>
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
 // 创建实例
- const request: AxiosInstance = axios.create({
+const client: AxiosInstance = axios.create({
   baseURL: baseURL || '/api',
   timeout: 10000,
 });
 
 // 响应拦截器
-request.interceptors.response.use(
+client.interceptors.response.use(
   (response: AxiosResponse<IResponse>) => {
     const res = response.data;
     if (res.code === 0) {
@@ -63,4 +76,7 @@ request.interceptors.response.use(
   }
 );
 
+const request = client as unknown as ApiClient & Pick<AxiosInstance, 'defaults'>
+
+export { client }
 export default request

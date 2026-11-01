@@ -1,0 +1,267 @@
+"""Coverage for the gaps found in the P1-P4 audit.
+
+Each test targets a concrete failure the auditor reproduced: an empty search
+index, URL-as-title on articles, missing chapters/subtitles, no highlights, no
+bulk organisation, collection that cannot queue work, and article notes.
+"""
+
+import json
+from pathlib import Path
+import sys
+
+import pytest
+from sqlalchemy import text
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from app.db.engine import SessionLocal  # noqa: E402
+from app.db.models.library import Asset, LibraryItem, NoteVersion  # noqa: E402
+from app.services import (  # noqa: E402
+    article_service,
+    job_service,
+    library_service,
+    note_service,
+    storage,
+    transcript_service,
+)
+from tests.test_notes_and_search import SEGMENTS, _fake_gpt, _seed_transcript, provider  # noqa: E402,F401
+from tests.test_article_archive import ARTICLE_HTML  # noqa: E402
+
+
+def _item(client, url: str, title: str = "") -> str:
+    return client.post("/api/library/items", json={"url": url, "title": title}).json()["data"]["item"]["id"]
+
+
+def _clear_search_index() -> None:
+    with SessionLocal() as db:
+        try:
+            db.execute(text("DELETE FROM library_search"))
+            db.commit()
+        except Exception:  # noqa: BLE001
+            pytest.skip("FTS 不可用")
+
+
+# --------------------------------------------------------------------------
+# 1. search index must include rows that predate the migration
+# --------------------------------------------------------------------------
+
+def test_reindex_makes_pre_existing_items_searchable(client):
+    first = _item(client, "https://example.com/pre-existing", "把时间留给好奇心")
+    _seed_transcript(first)
+    _clear_search_index()
+
+    with SessionLocal() as db:
+        assert library_service.search_ids(db, "好奇心") == set(), "索引应为空（模拟迁移前数据）"
+
+    with SessionLocal() as db:
+        assert library_service.reindex_search(db) >= 1
+        db.commit()
+
+    with SessionLocal() as db:
+        ids = library_service.search_ids(db, "好奇心")
+        assert ids is not None and first in ids
+
+    listed = client.get("/api/library/items", params={"q": "好奇心"}).json()["data"]["items"]
+    assert [item["id"] for item in listed] == [first]
+
+
+# --------------------------------------------------------------------------
+# 2. article archiving must replace the URL placeholder title/author
+# --------------------------------------------------------------------------
+
+def test_article_archive_replaces_url_title(client, monkeypatch):
+    # A bare-host URL is stored as kind=link, so use a path that parses as an
+    # article but still keeps the URL as the placeholder title.
+    created = client.post("/api/library/items", json={"url": "https://example.com/posts/why"}).json()["data"]
+    item_id = created["item"]["id"]
+    assert created["item"]["title"] == "https://example.com/posts/why", "初始标题就是 URL 占位"
+
+    monkeypatch.setattr(article_service, "fetch_html", lambda url: ("https://example.com/posts/why", ARTICLE_HTML))
+    monkeypatch.setattr(article_service, "download_images", lambda images, iid: {})
+
+    job = client.post(f"/api/library/items/{item_id}/archive").json()["data"]["job"]
+    job_service.execute_job(job["id"])
+
+    detail = client.get(f"/api/library/items/{item_id}").json()["data"]
+    assert detail["title"].startswith("收藏不是终点")
+    assert detail["author"] == "日常思考"
+    assert detail["archive_status"] == "ready"
+
+
+# --------------------------------------------------------------------------
+# 3 & 4. chapters and a real subtitle track come from the transcript
+# --------------------------------------------------------------------------
+
+def test_chapters_and_vtt_from_trusted_transcript(client):
+    item_id = _item(client, "https://www.bilibili.com/video/BV1u9em63E2q", "章节测试")
+    long_segments = [
+        {"start": 0.0, "end": 60.0, "text": "开场：这一期的主题"},
+        {"start": 300.0, "end": 360.0, "text": "第二段：留存与上下文"},
+        {"start": 620.0, "end": 700.0, "text": "第三段：建立连接"},
+    ]
+    with SessionLocal() as db:
+        transcript_service.persist(db, item_id, {
+            "language": "zh", "source": "remote-asr", "timestamps_trusted": True,
+            "full_text": " ".join(s["text"] for s in long_segments), "segments": long_segments,
+        })
+        db.commit()
+
+    chapters = client.get(f"/api/library/items/{item_id}/chapters").json()["data"]
+    assert len(chapters) == 3
+    assert chapters[0]["start"] == 0.0
+    assert chapters[1]["start"] == 300.0
+    assert all(chapter["end"] > chapter["start"] for chapter in chapters)
+
+    # Subtitle track is written when a transcript job finishes.
+    vtt = transcript_service.write_vtt(item_id, long_segments)
+    assert vtt is not None and vtt.is_file()
+    body = vtt.read_text(encoding="utf-8")
+    assert body.startswith("WEBVTT")
+    assert "00:05:00.000 --> 00:06:00.000" in body
+
+
+def test_chapters_are_empty_without_trusted_timestamps(client):
+    item_id = _item(client, "https://www.bilibili.com/video/BV1u9em63E2q", "无时间戳")
+    with SessionLocal() as db:
+        transcript_service.persist(db, item_id, {
+            "language": "zh", "source": "asr", "timestamps_trusted": False,
+            "full_text": "一段没有时间戳的文本", "segments": SEGMENTS,
+        })
+        db.commit()
+    assert client.get(f"/api/library/items/{item_id}/chapters").json()["data"] == []
+
+
+def test_subtitle_asset_is_served_as_vtt(client):
+    item_id = _item(client, "https://www.bilibili.com/video/BV1u9em63E2q", "字幕服务")
+    vtt = transcript_service.write_vtt(item_id, SEGMENTS)
+    with SessionLocal() as db:
+        asset = Asset(item_id=item_id, kind="subtitle", rel_path=storage.relative_to_archive(vtt), bytes=vtt.stat().st_size)
+        db.add(asset)
+        db.commit()
+        asset_id = asset.id
+
+    response = client.get(f"/api/library/assets/{asset_id}")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/vtt")
+
+
+# --------------------------------------------------------------------------
+# 5. highlights
+# --------------------------------------------------------------------------
+
+def test_annotations_roundtrip(client):
+    item_id = _item(client, "https://example.com/posts/highlight", "标记测试")
+
+    created = client.post(f"/api/library/items/{item_id}/annotations",
+                          json={"block_id": "b7", "quote": "保存，不是把内容藏起来", "note": "核心句"})
+    assert created.status_code == 200
+    annotation = created.json()["data"]
+    assert annotation["block_id"] == "b7"
+
+    listed = client.get(f"/api/library/items/{item_id}/annotations").json()["data"]
+    assert len(listed) == 1
+
+    # Same block twice updates instead of duplicating.
+    client.post(f"/api/library/items/{item_id}/annotations",
+                json={"block_id": "b7", "note": "改过的想法"})
+    listed = client.get(f"/api/library/items/{item_id}/annotations").json()["data"]
+    assert len(listed) == 1 and listed[0]["note"] == "改过的想法"
+
+    client.delete(f"/api/library/items/{item_id}/annotations/{annotation['id']}")
+    assert client.get(f"/api/library/items/{item_id}/annotations").json()["data"] == []
+
+
+# --------------------------------------------------------------------------
+# 6. bulk organisation
+# --------------------------------------------------------------------------
+
+def test_bulk_actions(client):
+    ids = [_item(client, f"https://example.com/bulk-{index}", f"批量 {index}") for index in range(3)]
+    folder = client.post("/api/library/collections", json={"name": "批量夹"}).json()["data"]
+
+    updated = client.post("/api/library/items/bulk",
+                          json={"item_ids": ids, "action": "add_collection", "collection_id": folder["id"]})
+    assert updated.json()["data"]["updated"] == 3
+    listed = client.get("/api/library/items", params={"collection_id": folder["id"]}).json()["data"]["items"]
+    assert len(listed) == 3
+
+    client.post("/api/library/items/bulk", json={"item_ids": ids, "action": "later"})
+    assert client.get("/api/library/items", params={"later": "true"}).json()["data"]["items"]
+
+    client.post("/api/library/items/bulk", json={"item_ids": ids, "action": "trash"})
+    assert client.get("/api/library/items").json()["data"]["items"] == []
+
+    client.post("/api/library/items/bulk", json={"item_ids": ids, "action": "restore"})
+    assert len(client.get("/api/library/items").json()["data"]["items"]) == 3
+
+    bad = client.post("/api/library/items/bulk", json={"item_ids": ids, "action": "explode"})
+    assert bad.status_code == 400
+
+
+# --------------------------------------------------------------------------
+# 7. collecting can queue follow-up work
+# --------------------------------------------------------------------------
+
+def test_collect_can_queue_archive_and_note(client):
+    data = client.post("/api/library/items", json={
+        "url": "https://www.bilibili.com/video/BV1u9em63E2q",
+        "title": "收集即排队",
+        "archive": True,
+        "note": True,
+    }).json()["data"]
+
+    kinds = {job["kind"] for job in data["jobs"]}
+    assert kinds == {"archive", "note"}
+    detail = client.get(f"/api/library/items/{data['item']['id']}").json()["data"]
+    assert detail["archive_status"] == "queued"
+    assert detail["note_status"] == "queued"
+
+
+def test_collect_without_flags_queues_nothing(client):
+    data = client.post("/api/library/items", json={"url": "https://example.com/posts/quiet"}).json()["data"]
+    assert data["jobs"] == []
+    assert client.get("/api/library/jobs", params={"item_id": data["item"]["id"]}).json()["data"] == []
+
+
+# --------------------------------------------------------------------------
+# 8. articles can be summarised and asked about without a transcript
+# --------------------------------------------------------------------------
+
+def test_article_note_uses_article_body(client, monkeypatch, provider):
+    item_id = _item(client, "https://example.com/posts/why")
+    monkeypatch.setattr(article_service, "fetch_html", lambda url: ("https://example.com/posts/why", ARTICLE_HTML))
+    monkeypatch.setattr(article_service, "download_images", lambda images, iid: {})
+    job = client.post(f"/api/library/items/{item_id}/archive").json()["data"]["job"]
+    job_service.execute_job(job["id"])
+
+    captured = {}
+
+    class RecordingFactory(_fake_gpt("# 文章笔记\n\n- 要点", answer="文章回答了这一点")):
+        def from_config(self, config):
+            instance = super().from_config(config)
+            original = instance.summarize
+
+            def summarize(source):
+                captured["segments"] = len(source.segment)
+                return original(source)
+
+            instance.summarize = summarize
+            return instance
+
+    monkeypatch.setattr(note_service, "GPTFactory", RecordingFactory)
+
+    note_job = client.post(f"/api/library/items/{item_id}/notes", json={}).json()["data"]["job"]
+    job_service.execute_job(note_job["id"])
+
+    detail = client.get(f"/api/library/items/{item_id}").json()["data"]
+    jobs = client.get("/api/library/jobs", params={"item_id": item_id}).json()["data"]
+    note_job_row = next(row for row in jobs if row["kind"] == "note")
+    assert detail["note_status"] == "ready", note_job_row["error_code"] + " " + note_job_row["error_message"][:200]
+    assert captured["segments"] > 5, "文章笔记应由正文段落组成"
+
+    answer = client.post(f"/api/library/items/{item_id}/ask", json={"question": "核心是什么"}).json()["data"]
+    assert answer["timestamps_trusted"] is False
+    assert answer["citations"] == [], "没有时间线就不应给出可跳转时间点"
+    assert answer["source"] == "article-body"

@@ -186,6 +186,20 @@ class PersonalNote(Base):
     updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
 
 
+class Annotation(Base):
+    """A highlight on one article block (paragraph-level, re-render safe)."""
+
+    __tablename__ = "annotations"
+
+    id = Column(String(32), primary_key=True, default=new_id)
+    item_id = Column(String(32), ForeignKey("library_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    kind = Column(String(16), nullable=False, default="block")
+    block_id = Column(String(32), nullable=False)
+    quote = Column(Text, nullable=False, default="")
+    note = Column(Text, nullable=False, default="")
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+
+
 class LibrarySetting(Base):
     __tablename__ = "library_settings"
 

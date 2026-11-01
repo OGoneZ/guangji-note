@@ -16,6 +16,9 @@ from sqlalchemy import false, func, select, text
 from sqlalchemy.orm import Session
 
 from app.db.models.library import (
+    Annotation,
+    Transcript,
+    NoteVersion,
     Collection,
     ItemCollection,
     ItemProgress,
@@ -129,15 +132,31 @@ def item_dto(
     }
 
 
+def _progress_by_item(db: Session, item_ids: list[str]) -> dict[str, float]:
+    from app.db.models.library import ItemProgress
+
+    if not item_ids:
+        return {}
+    rows = db.execute(
+        select(ItemProgress.item_id, ItemProgress.position_seconds)
+        .where(ItemProgress.item_id.in_(item_ids))
+    ).all()
+    return {item_id: value for item_id, value in rows if value is not None}
+
+
 def dto_many(db: Session, items: list[LibraryItem]) -> list[dict]:
     ids = [item.id for item in items]
     sources = _sources_by_item(db, ids)
     tags = _tags_by_item(db, ids)
     collections = _collections_by_item(db, ids)
-    return [
-        item_dto(item, sources.get(item.id), tags.get(item.id), collections.get(item.id))
-        for item in items
-    ]
+    progress = _progress_by_item(db, ids)
+    result = []
+    for item in items:
+        data = item_dto(item, sources.get(item.id), tags.get(item.id), collections.get(item.id))
+        # Enough for the "continue watching/reading" row without loading detail.
+        data["position_seconds"] = progress.get(item.id)
+        result.append(data)
+    return result
 
 
 def get_item(db: Session, item_id: str) -> LibraryItem:
@@ -369,6 +388,44 @@ def _fts_available(db: Session) -> bool:
     return _fts_available._cached
 
 
+def reindex_search(db: Session) -> int:
+    """Rebuild the FTS index from source tables.
+
+    Triggers only cover new writes, so rows that existed before the index was
+    created (or any drift after a restore) need an explicit rebuild. Cheap: it
+    only touches the search table, which holds nothing but text copies.
+    """
+    if not _fts_available(db):
+        return 0
+    db.execute(text("DELETE FROM library_search"))
+    rows = db.execute(
+        select(
+            LibraryItem.id,
+            LibraryItem.title,
+            LibraryItem.author,
+            func.coalesce(Transcript.full_text, ""),
+            func.coalesce(
+                select(func.group_concat(NoteVersion.content, " "))
+                .where(NoteVersion.item_id == LibraryItem.id)
+                .scalar_subquery(),
+                "",
+            ),
+        )
+        .outerjoin(Transcript, Transcript.item_id == LibraryItem.id)
+    ).all()
+    for item_id, title, author, body, note in rows:
+        db.execute(
+            text(
+                "INSERT INTO library_search(item_id, title, author, body, note) "
+                "VALUES (:item_id, :title, :author, :body, :note)"
+            ),
+            {"item_id": item_id, "title": title or "", "author": author or "",
+             "body": body or "", "note": note or ""},
+        )
+    db.flush()
+    return len(rows)
+
+
 def search_ids(db: Session, query: str) -> set[str] | None:
     """Full-text ids when FTS5 exists, else None so callers fall back to LIKE."""
     query = (query or "").strip()
@@ -597,3 +654,99 @@ def delete_collection(db: Session, collection_id: str) -> None:
     db.execute(ItemCollection.__table__.delete().where(ItemCollection.collection_id == collection_id))
     db.delete(row)
     db.flush()
+
+
+# --------------------------------------------------------------------------
+# annotations (article highlights)
+# --------------------------------------------------------------------------
+
+def list_annotations(db: Session, item_id: str) -> list[dict]:
+    rows = db.execute(
+        select(Annotation).where(Annotation.item_id == item_id).order_by(Annotation.created_at)
+    ).scalars()
+    return [
+        {"id": row.id, "kind": row.kind, "block_id": row.block_id, "quote": row.quote,
+         "note": row.note, "created_at": iso(row.created_at)}
+        for row in rows
+    ]
+
+
+def add_annotation(db: Session, item_id: str, *, block_id: str, quote: str = "", note: str = "") -> dict:
+    get_item(db, item_id)
+    block_id = (block_id or "").strip()[:32]
+    if not block_id:
+        raise LibraryError("block_required", "缺少段落标识")
+    existing = db.execute(
+        select(Annotation).where(Annotation.item_id == item_id, Annotation.block_id == block_id)
+    ).scalars().first()
+    if existing is not None:
+        existing.quote = (quote or existing.quote)[:2000]
+        existing.note = (note or existing.note)[:2000]
+        db.flush()
+        return {"id": existing.id, "block_id": existing.block_id, "quote": existing.quote,
+                "note": existing.note, "created_at": iso(existing.created_at)}
+
+    row = Annotation(item_id=item_id, kind="block", block_id=block_id,
+                     quote=(quote or "")[:2000], note=(note or "")[:2000])
+    db.add(row)
+    db.flush()
+    return {"id": row.id, "block_id": row.block_id, "quote": row.quote,
+            "note": row.note, "created_at": iso(row.created_at)}
+
+
+def delete_annotation(db: Session, item_id: str, annotation_id: str) -> None:
+    row = db.get(Annotation, annotation_id)
+    if row is None or row.item_id != item_id:
+        raise LibraryError("annotation_not_found", "标记不存在", 404)
+    db.delete(row)
+    db.flush()
+
+
+# --------------------------------------------------------------------------
+# bulk operations
+# --------------------------------------------------------------------------
+
+BULK_ACTIONS = {"trash", "restore", "star", "later", "add_collection", "remove_collection"}
+MAX_BULK = 200
+
+
+def bulk_update(db: Session, item_ids: list[str], action: str, collection_id: str = "") -> dict:
+    if action not in BULK_ACTIONS:
+        raise LibraryError("action_unsupported", f"不支持的批量操作：{action}")
+    ids = list(dict.fromkeys(item_ids))[:MAX_BULK]
+    if not ids:
+        raise LibraryError("empty_selection", "请先选择内容")
+    if action in ("add_collection", "remove_collection") and not collection_id:
+        raise LibraryError("collection_required", "请选择收藏夹")
+    if action == "add_collection" and db.get(Collection, collection_id) is None:
+        raise LibraryError("collection_not_found", "收藏夹不存在", 404)
+
+    items = db.execute(select(LibraryItem).where(LibraryItem.id.in_(ids))).scalars().all()
+    if not items:
+        raise LibraryError("item_not_found", "收藏不存在", 404)
+
+    now = utcnow()
+    for item in items:
+        if action == "trash":
+            item.trashed_at = now
+        elif action == "restore":
+            item.trashed_at = None
+        elif action == "star":
+            item.starred = True
+        elif action == "later":
+            item.later = True
+        elif action == "add_collection":
+            exists = db.get(ItemCollection, {"item_id": item.id, "collection_id": collection_id})
+            if exists is None:
+                db.add(ItemCollection(item_id=item.id, collection_id=collection_id))
+        elif action == "remove_collection":
+            db.execute(
+                ItemCollection.__table__.delete().where(
+                    ItemCollection.item_id == item.id,
+                    ItemCollection.collection_id == collection_id,
+                )
+            )
+        item.revision += 1
+        item.updated_at = now
+    db.flush()
+    return {"updated": len(items), "action": action, "item_ids": [item.id for item in items]}

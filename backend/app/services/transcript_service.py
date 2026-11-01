@@ -130,6 +130,31 @@ def transcribe(item: LibraryItem, platform: str, url: str) -> dict:
     }
 
 
+def _vtt_time(seconds: float) -> str:
+    millis = int(round(max(0.0, seconds) * 1000))
+    hours, millis = divmod(millis, 3_600_000)
+    minutes, millis = divmod(millis, 60_000)
+    secs, millis = divmod(millis, 1000)
+    return f"{hours:02}:{minutes:02}:{secs:02}.{millis:03}"
+
+
+def write_vtt(item_id: str, segments: list[dict]) -> Path | None:
+    """Browser-playable subtitle track; skipped when there is no timeline."""
+    usable = [s for s in segments if (s.get("text") or "").strip()]
+    if not usable:
+        return None
+    folder = storage.item_dir(item_id) / "subtitles"
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = ["WEBVTT", ""]
+    for segment in usable:
+        lines.append(f"{_vtt_time(segment.get('start', 0))} --> {_vtt_time(segment.get('end', 0))}")
+        lines.append((segment.get("text") or "").strip().replace("\n", " "))
+        lines.append("")
+    target = folder / "subtitles.vtt"
+    target.write_text("\n".join(lines), encoding="utf-8")
+    return target
+
+
 def persist(db, item_id: str, payload: dict) -> Transcript:
     record = db.get(Transcript, item_id)
     if record is None:

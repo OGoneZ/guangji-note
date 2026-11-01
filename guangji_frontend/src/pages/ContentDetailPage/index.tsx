@@ -286,11 +286,9 @@ export default function ContentDetailPage() {
         </main>
 
         <aside className={focus ? 'hidden' : 'min-w-0'}>
-          {item.kind === 'video' && (
-            <div className="mb-6 max-h-[520px] rounded-[var(--radius-card)] border border-line bg-paper p-4">
-              <InsightPanel item={item} onSeek={seekTo} />
-            </div>
-          )}
+          <div className="mb-6 max-h-[520px] rounded-[var(--radius-card)] border border-line bg-paper p-4">
+            <InsightPanel item={item} onSeek={seekTo} />
+          </div>
           <label htmlFor="personal-note" className="mb-1.5 block text-[12px] font-medium text-ink">
             自己的想法
           </label>

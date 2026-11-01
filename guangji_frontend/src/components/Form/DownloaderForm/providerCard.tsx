@@ -1,24 +1,21 @@
-import { Switch } from '@/components/ui/switch.tsx'
+import type * as React from 'react'
 import { FC } from 'react'
 import styles from './index.module.css'
 import { useNavigate, useParams } from 'react-router-dom'
-import AILogo from '@/components/Form/modelForm/Icons'
-import { useProviderStore } from '@/store/providerStore'
 export interface IProviderCardProps {
   id: string
   providerName: string
-  Icon: any
+  /** 平台图标组件，由 constant/note.ts 提供 */
+  Icon: React.ComponentType<{ className?: string }> | string
 }
 const ProviderCard: FC<IProviderCardProps> = ({ providerName, Icon, id }: IProviderCardProps) => {
   const navigate = useNavigate()
-  const updateProvider = useProviderStore(state => state.updateProvider)
   const handleClick = () => {
     navigate(`/settings/download/${id}`)
   }
 
   const rawId = useParams()
   console.log('rawId', rawId)
-  // @ts-ignore
   const { id: currentId } = useParams()
   const isActive = currentId === id
   return (

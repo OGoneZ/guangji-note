@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { IProvider, IResponse } from '@/types'
+import { IProvider } from '@/types'
 import {
   addProvider,
   getProviderById,
@@ -11,11 +11,11 @@ interface ProviderStore {
   provider: IProvider[]
   setProvider: (provider: IProvider) => void
   setAllProviders: (providers: IProvider[]) => void
-  getProviderById: (id: number) => IProvider | undefined
+  getProviderById: (id: string | number) => IProvider | undefined
   getProviderList: () => IProvider[]
   fetchProviderList: () => Promise<void>
-  loadProviderById: (id: string) => Promise<void>
-  addNewProvider: (provider: IProvider) => Promise<void>
+  loadProviderById: (id: string) => Promise<IProvider>
+  addNewProvider: (provider: IProvider) => Promise<string | undefined>
   updateProvider: (provider: IProvider) => Promise<void>
 }
 
@@ -37,10 +37,8 @@ export const useProviderStore = create<ProviderStore>((set, get) => ({
 
   // 设置整个 provider 列表
   setAllProviders: providers => set({ provider: providers }),
-  loadProviderById: async (id: string) => {
-    const res:IResponse<IProvider> = await getProviderById(id)
-
-      const item = res
+  loadProviderById: async (id: string): Promise<IProvider> => {
+    const item = await getProviderById(id)
       return {
         id: item.id,
         name: item.name,
@@ -48,9 +46,8 @@ export const useProviderStore = create<ProviderStore>((set, get) => ({
         apiKey: item.api_key,
         baseUrl: item.base_url,
         type: item.type,
-        enabled: item.enabled,
-      }
-
+      enabled: item.enabled,
+    }
   },
   addNewProvider: async (provider: IProvider) => {
     const payload = {
@@ -59,20 +56,21 @@ export const useProviderStore = create<ProviderStore>((set, get) => ({
       base_url: provider.baseUrl,
     }
     try {
-      const res = await addProvider(payload)
-      if (res.data.code === 0) {
-        const item = res.data.data
-        console.log('Provider ', item)
-
+      // The axios interceptor already unwraps the envelope.
+      const res = (await addProvider(payload)) as unknown as
+        | { code?: number; data?: IProvider }
+        | undefined
+      if (res && res.code === 0 && res.data) {
         await get().fetchProviderList()
-        return  item
+        return res.data.id
       }
+      return undefined
     } catch (error) {
       console.error('Error fetching provider:', error)
     }
   },
   // 按 id 获取单个 provider
-  getProviderById: id => get().provider.find(p => p.id === id),
+  getProviderById: id => get().provider.find(p => String(p.id) === String(id)),
   updateProvider: async (provider: IProvider) => {
     try {
       const existing = get().provider.find(p => p.id === provider.id)

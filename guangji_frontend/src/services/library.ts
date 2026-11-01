@@ -1,6 +1,9 @@
 import request from '@/utils/request'
 import type {
+  Annotation,
   ArticleSnapshot,
+  BulkAction,
+  Chapter,
   ContentItemDetail,
   CreateItemInput,
   CreateItemResult,
@@ -168,3 +171,24 @@ export const askItem = (
   history: { role: string; content: string }[] = []
 ): Promise<AskResult> =>
   request.post(`/library/items/${id}/ask`, { question, history }, { suppressToast: true })
+
+export const getChapters = (id: string): Promise<Chapter[]> =>
+  request.get(`/library/items/${id}/chapters`, { suppressToast: true })
+
+export const listAnnotations = (id: string): Promise<Annotation[]> =>
+  request.get(`/library/items/${id}/annotations`, { suppressToast: true })
+
+export const addAnnotation = (
+  id: string,
+  payload: { block_id: string; quote?: string; note?: string }
+): Promise<Annotation> => request.post(`/library/items/${id}/annotations`, payload, { suppressToast: true })
+
+export const removeAnnotation = (id: string, annotationId: string): Promise<null> =>
+  request.delete(`/library/items/${id}/annotations/${annotationId}`)
+
+export const bulkAction = (
+  itemIds: string[],
+  action: BulkAction,
+  collectionId = ''
+): Promise<{ updated: number; action: string; item_ids: string[] }> =>
+  request.post('/library/items/bulk', { item_ids: itemIds, action, collection_id: collectionId })

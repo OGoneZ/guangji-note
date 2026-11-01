@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Loader2, MessageCircle, ScrollText, Sparkles } from 'lucide-react'
+import { BookOpen, ListOrdered, Loader2, MessageCircle, ScrollText, Sparkles } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import toast from 'react-hot-toast'
 import type { ContentItemDetail } from '@/types/library'
 import {
   askItem,
+  getChapters,
   getNote,
   getTranscript,
   listNotes,
@@ -14,7 +15,7 @@ import {
   startTranscript,
 } from '@/services/library'
 
-type Tab = 'note' | 'transcript' | 'ask'
+type Tab = 'note' | 'transcript' | 'chapters' | 'ask'
 
 interface InsightPanelProps {
   item: ContentItemDetail
@@ -56,6 +57,13 @@ export default function InsightPanel({ item, onSeek }: InsightPanelProps) {
     queryKey: ['library', 'note', item.id, activeVersionId],
     queryFn: () => getNote(item.id, activeVersionId),
     enabled: Boolean(activeVersionId),
+  })
+
+  const chaptersQuery = useQuery({
+    queryKey: ['library', 'chapters', item.id],
+    queryFn: () => getChapters(item.id),
+    enabled: tab === 'chapters',
+    retry: false,
   })
 
   const transcriptQuery = useQuery({
@@ -106,7 +114,13 @@ export default function InsightPanel({ item, onSeek }: InsightPanelProps) {
 
   const tabs: { id: Tab; label: string; icon: typeof BookOpen }[] = [
     { id: 'note', label: '笔记', icon: BookOpen },
-    { id: 'transcript', label: '逐字稿', icon: ScrollText },
+    // Timeline views only exist for video with a real timeline.
+    ...(item.kind === 'video'
+      ? ([
+          { id: 'chapters', label: '章节', icon: ListOrdered },
+          { id: 'transcript', label: '逐字稿', icon: ScrollText },
+        ] as { id: Tab; label: string; icon: typeof BookOpen }[])
+      : []),
     { id: 'ask', label: '问答', icon: MessageCircle },
   ]
 
@@ -203,6 +217,32 @@ export default function InsightPanel({ item, onSeek }: InsightPanelProps) {
                 </div>
               </>
             )}
+          </div>
+        )}
+
+        {tab === 'chapters' && (
+          <div>
+            {chaptersQuery.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted" />}
+            {chaptersQuery.data?.length === 0 && (
+              <p className="text-[12px] leading-relaxed text-muted">
+                还没有可跳转的章节。章节来自带时间戳的转写，没有可靠时间戳时不会显示。
+              </p>
+            )}
+            <div className="flex flex-col">
+              {(chaptersQuery.data ?? []).map(chapter => (
+                <button
+                  key={`${chapter.start}-${chapter.title}`}
+                  type="button"
+                  onClick={() => onSeek(chapter.start)}
+                  className="lib-focus flex gap-2.5 border-b border-line py-2.5 text-left text-[12px] leading-relaxed text-ink-soft hover:bg-accent-soft"
+                >
+                  <span className="shrink-0 pt-0.5 text-[10px] tabular-nums text-accent">
+                    {clock(chapter.start)}
+                  </span>
+                  <span className="line-clamp-2">{chapter.title}</span>
+                </button>
+              ))}
+            </div>
           </div>
         )}
 

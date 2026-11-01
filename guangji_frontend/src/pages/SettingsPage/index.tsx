@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, ArrowUpRight, HardDrive } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import LibrarySelect from '@/components/library/LibrarySelect'
-import { getFacets } from '@/services/library'
+import { getFacets, getStorage } from '@/services/library'
 import { queryKeys } from '@/lib/queryClient'
 import { useViewPreferences } from '@/hooks/useViewPreferences'
 
@@ -14,6 +14,7 @@ const SECTION_LINKS = [
 
 export default function SettingsPage() {
   const facets = useQuery({ queryKey: queryKeys.facets(), queryFn: getFacets })
+  const storage = useQuery({ queryKey: ['library', 'storage'], queryFn: getStorage, retry: false })
   const { preferences, update } = useViewPreferences()
 
   return (
@@ -96,15 +97,44 @@ export default function SettingsPage() {
         <section className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">
           <h2 className="flex items-center gap-2 text-[15px] font-semibold">
             <HardDrive className="h-4 w-4 text-accent" aria-hidden="true" />
-            本地归档
+            本地归档与存储
           </h2>
           <p className="mt-2 text-[12px] leading-relaxed text-muted">
-            只有完整原内容通过校验后，收藏才会显示「本地已归档」。归档文件保存在运行后端的电脑或
-            NAS 上，浏览器缓存不算归档。
+            只有完整原内容通过校验后，收藏才会显示「本地已归档」。文件保存在运行后端的电脑或 NAS
+            上，浏览器缓存不算归档。
           </p>
-          <div className="mt-4 rounded-md bg-[#f0f4ec] px-3 py-2.5 text-[11px] leading-relaxed text-[#6f7d6a]">
-            归档执行与存储容量管理仍在接入中。当前可以先把想留下的内容收藏起来，归档会在后续阶段对已有收藏单独开启。
-          </div>
+
+          {storage.isError ? (
+            <div role="alert" className="mt-4 rounded-md bg-[#f7ece6] px-3 py-2.5 text-[11px] leading-relaxed text-warn">
+              归档目录当前不可访问。请检查存储挂载或权限后刷新；已有收藏不受影响。
+            </div>
+          ) : (
+            <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+              {[
+                { label: '已归档文件', value: storage.data ? `${storage.data.archived_files}` : '—' },
+                {
+                  label: '归档占用',
+                  value: storage.data ? `${(storage.data.archived_bytes / 1024 / 1024 / 1024).toFixed(2)} GB` : '—',
+                },
+                {
+                  label: '剩余空间',
+                  value: storage.data ? `${(storage.data.free_bytes / 1024 / 1024 / 1024).toFixed(1)} GB` : '—',
+                },
+                { label: '归档画质上限', value: storage.data ? `${storage.data.max_height}p` : '—' },
+              ].map(entry => (
+                <div key={entry.label}>
+                  <dt className="text-[11px] text-muted">{entry.label}</dt>
+                  <dd className="mt-0.5 text-[16px] font-semibold tabular-nums text-ink">{entry.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+
+          {storage.data && (
+            <p className="mt-4 break-all rounded-md bg-[#f0f4ec] px-3 py-2 text-[11px] text-[#6f7d6a]">
+              归档目录：{storage.data.archive_root}
+            </p>
+          )}
         </section>
 
         <section className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">

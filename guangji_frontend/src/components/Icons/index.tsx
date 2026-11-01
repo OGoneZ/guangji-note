@@ -1,3 +1,4 @@
+import type * as React from 'react'
 import * as Icons from '@lobehub/icons';
 
 interface AILogoProps {
@@ -7,7 +8,9 @@ interface AILogoProps {
 }
 
 const AILogo = ({ name, style = 'Color', size = 24 }: AILogoProps) => {
-    const Icon = name ? Icons[name as keyof typeof Icons] : undefined;
+    const Icon = (name ? Icons[name as keyof typeof Icons] : undefined) as
+        | (React.ComponentType<{ size?: number }> & Record<string, unknown>)
+        | undefined;
     if (!Icon) {
         if (name && name !== 'custom') {
             console.warn(`AILogo: 未匹配到图标，使用占位: ${name}`);
@@ -15,7 +18,7 @@ const AILogo = ({ name, style = 'Color', size = 24 }: AILogoProps) => {
         return <span style={{ fontSize: size }}>🚫</span>;
     }
 
-    const Variant = Icon[style as keyof typeof Icon];
+    const Variant = Icon[style as keyof typeof Icon] as React.ComponentType<{ size?: number }> | undefined;
     if (!Variant) {
         return <Icon size={size} />;
     }
