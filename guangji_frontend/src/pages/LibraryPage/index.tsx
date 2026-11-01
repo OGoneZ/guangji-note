@@ -104,6 +104,8 @@ export default function LibraryPage() {
   })
 
   // Fetched separately so "continue" is never limited to the first page.
+  // Any `['library']` invalidation also matches this prefix, so trash / star /
+  // progress saves refresh it without a dedicated call.
   const resumeQuery = useQuery({
     queryKey: ['library', 'resume'],
     queryFn: () => listItems({ in_progress: true, limit: 2 }),

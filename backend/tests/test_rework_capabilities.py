@@ -265,3 +265,53 @@ def test_article_note_uses_article_body(client, monkeypatch, provider):
     assert answer["timestamps_trusted"] is False
     assert answer["citations"] == [], "没有时间线就不应给出可跳转时间点"
     assert answer["source"] == "article-body"
+
+
+# --------------------------------------------------------------------------
+# 9. "continue watching" is a server-side filter, not a page-local one
+# --------------------------------------------------------------------------
+
+def test_in_progress_filter_semantics(client):
+    from app.services import library_service
+
+    def make(url: str, duration: float | None = None) -> str:
+        item_id = _item(client, url)
+        with SessionLocal() as db:
+            item = db.get(LibraryItem, item_id)
+            item.duration_seconds = duration
+            db.commit()
+        return item_id
+
+    barely = make("https://example.com/ip-barely", 600.0)      # 3s: effectively unstarted
+    middle = make("https://example.com/ip-middle", 600.0)      # halfway
+    finished = make("https://example.com/ip-finished", 600.0)  # 1s left
+    no_duration = make("https://example.com/ip-article", None) # article: no duration
+    trashed = make("https://example.com/ip-trashed", 600.0)
+
+    with SessionLocal() as db:
+        library_service.save_progress(db, barely, position_seconds=3)
+        library_service.save_progress(db, middle, position_seconds=300)
+        library_service.save_progress(db, finished, position_seconds=599)
+        library_service.save_progress(db, no_duration, position_seconds=60)
+        library_service.save_progress(db, trashed, position_seconds=120)
+        db.commit()
+    client.post(f"/api/library/items/{trashed}/trash")
+
+    # A page of 2 keeps the resumable items off page one; the filter must not care.
+    ids = {item["id"] for item in
+           client.get("/api/library/items", params={"in_progress": "true", "limit": 10}).json()["data"]["items"]}
+    assert middle in ids, "进行中的条目应出现"
+    assert no_duration in ids, "没有时长的内容按可续看处理"
+    assert barely not in ids, "刚开头的不算继续观看"
+    assert finished not in ids, "已看完的不算继续观看"
+    assert trashed not in ids, "回收站里的不出现"
+
+    with SessionLocal() as db:
+        page = library_service.list_items(db, in_progress=True, limit=10)
+        assert len(page["items"]) == len({item["id"] for item in page["items"]}), "不应出现重复行"
+
+    # Same item appended after page one of the normal list must still be returned.
+    first_page = client.get("/api/library/items", params={"limit": 2}).json()["data"]["items"]
+    first_ids = {item["id"] for item in first_page}
+    assert middle not in first_ids, "该条目应落在第二页，才能证明过滤与分页无关"
+    assert middle in ids

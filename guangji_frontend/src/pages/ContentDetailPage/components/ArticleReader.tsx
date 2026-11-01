@@ -89,10 +89,21 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
   })
   // Keep the highlight list in local state: refetching the whole list on every
   // toggle replaces DOM nodes mid-interaction and makes the list flicker.
+  // Residual races (deferred to P5): a refetch already in flight can push a
+  // stale list back through the effect below, and a failed delete re-appends
+  // the row at the end rather than in place.
   const [annotations, setAnnotations] = useState<Annotation[]>([])
+  // Sync from the server only when the content actually differs. Replacing an
+  // identical array on every refetch re-creates DOM nodes under the pointer.
+  const annotationsSignature = (annotationsQuery.data ?? [])
+    .map(entry => `${entry.id}:${entry.quote}`)
+    .join('|')
   useEffect(() => {
-    if (annotationsQuery.data) setAnnotations(annotationsQuery.data)
-  }, [annotationsQuery.data])
+    if (!annotationsQuery.data) return
+    const local = annotations.map(entry => `${entry.id}:${entry.quote}`).join('|')
+    if (local !== annotationsSignature) setAnnotations(annotationsQuery.data)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [annotationsSignature])
 
   const annotated = useMemo(
     () => new Map(annotations.map(entry => [entry.block_id, entry.id])),
