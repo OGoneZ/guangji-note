@@ -259,9 +259,22 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
     }
   }, [capturePosition, getScroller])
 
+  // 目录只在高置信标题存在时才渲染。注意 grid 模板里有两列，若导航不渲染而
+  // 仍套两列模板，正文会落进 150px 的第一列 —— 公众号文章经常没有语义标题，
+  // 这条路径必须显式分开。
+  const showToc = !focus && headings.length > 1
+
   return (
-    <div className={focus ? 'mx-auto max-w-[760px]' : 'grid gap-8 lg:grid-cols-[150px_minmax(0,1fr)]'}>
-      {!focus && headings.length > 1 && (
+    <div
+      className={
+        focus
+          ? 'mx-auto max-w-[760px]'
+          : showToc
+            ? 'grid gap-8 lg:grid-cols-[150px_minmax(0,1fr)]'
+            : 'max-w-[760px]'
+      }
+    >
+      {showToc && (
         <nav aria-label="文章目录" className="hidden self-start lg:sticky lg:top-6 lg:block">
           <p className="mb-2 text-[11px] text-muted">这篇文章</p>
           <ul className="flex flex-col gap-1">
@@ -303,7 +316,7 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
           </>
         )}
 
-        {!focus && headings.length > 1 && (
+        {showToc && (
           <div className="mt-4 lg:hidden">
             <button
               type="button"
