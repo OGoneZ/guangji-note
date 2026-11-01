@@ -36,6 +36,7 @@ def _install_stubs():
     prompt_mod.SCREENSHOT = ""
     prompt_mod.LINK = ""
     prompt_mod.MERGE_PROMPT = "merge"
+    prompt_mod.ARTICLE_MERGE_PROMPT = ""
 
     utils_mod = types.ModuleType("app.gpt.utils")
 

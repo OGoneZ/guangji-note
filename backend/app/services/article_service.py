@@ -16,6 +16,7 @@ import mimetypes
 from pathlib import Path
 import re
 import socket
+from typing import Protocol
 from urllib.parse import urljoin, urlparse
 
 import requests
@@ -62,6 +63,16 @@ class Extracted:
     site: str = ""
     blocks: list[dict] = field(default_factory=list)
     images: list[dict] = field(default_factory=list)
+
+
+class ArticleSource(Protocol):
+    """What ``publish_article`` needs; the WeChat extractor satisfies it too."""
+
+    title: str
+    author: str
+    site: str
+    blocks: list[dict]
+    images: list[dict]
 
 
 def _assert_public_host(url: str) -> None:
@@ -369,6 +380,23 @@ def _open_public(url: str, headers: dict | None = None):
     raise ArticleError("too_many_redirects", "图片重定向次数过多")
 
 
+#: Hosts that answer a third-party Referer with a placeholder image, HTTP 200
+#: and a couple of KB: measured on mmbiz.qpic.cn, where the original is served
+#: only when no Referer is sent at all.
+NO_REFERER_HOSTS = ("mmbiz.qpic.cn", "mmbiz.qlogo.cn")
+PLACEHOLDER_BYTES = 3000
+
+
+def _image_headers(url: str, referer: str = "") -> dict:
+    """Per-host Referer policy, plus never sending an empty Referer header."""
+    host = (urlparse(url).hostname or "").lower()
+    if any(host == suffix or host.endswith("." + suffix) for suffix in NO_REFERER_HOSTS):
+        return {}
+    # An explicitly empty Referer is not the same as no Referer header; some
+    # CDNs treat it as a third-party request.
+    return {"Referer": referer} if referer else {}
+
+
 def download_images(images: list[dict], item_id: str) -> dict[str, str]:
     """Save images next to the article; return slot → served path."""
     folder = storage.item_dir(item_id) / "article" / "resources"
@@ -378,7 +406,7 @@ def download_images(images: list[dict], item_id: str) -> dict[str, str]:
     for image in images:
         url = image["url"]
         try:
-            response = _open_public(url, headers={"Referer": image.get("referer", "")})
+            response = _open_public(url, headers=_image_headers(url, image.get("referer", "")))
         except (requests.RequestException, ArticleError) as exc:
             logger.info(f"skip image {url[:80]}: {exc}")
             continue
@@ -404,6 +432,10 @@ def download_images(images: list[dict], item_id: str) -> dict[str, str]:
         response.close()
         if not body:
             continue
+        if len(body) < PLACEHOLDER_BYTES:
+            # A 200 with a tiny body is how these CDNs serve a placeholder. We
+            # keep it (better than a hole) but the log makes it traceable.
+            logger.info(f"small image {len(body)}B for {url[:80]}")
 
         digest = hashlib.sha256(body).hexdigest()[:16]
         filename = f"{digest}{extension}"
@@ -413,8 +445,23 @@ def download_images(images: list[dict], item_id: str) -> dict[str, str]:
     return saved
 
 
-def publish_article(item_id: str, extracted: Extracted, source: dict) -> dict:
+def publish_article(
+    item_id: str,
+    extracted: ArticleSource,
+    source: dict,
+    *,
+    extra: dict | None = None,
+    min_text_chars: int | None = None,
+) -> dict:
+    """Write the offline snapshot.
+
+    ``extra`` adds top-level metadata (``heading_source``, ``kind``, ``account``,
+    ``published_at``) for source-specific extractors; block shape stays the
+    reader's contract. ``min_text_chars`` relaxes the thin-page guard for short
+    shares, where a 13-character body is the whole content.
+    """
     served = download_images(extracted.images, item_id)
+    threshold = MIN_TEXT_CHARS if min_text_chars is None else min_text_chars
 
     blocks = []
     for block in extracted.blocks:
@@ -427,7 +474,7 @@ def publish_article(item_id: str, extracted: Extracted, source: dict) -> dict:
             blocks.append(block)
 
     text_chars = sum(len(block["text"]) for block in blocks if block["type"] != "image")
-    if text_chars < MIN_TEXT_CHARS:
+    if text_chars < threshold:
         raise ArticleError("content_not_extracted", "正文内容不足，无法作为文章归档", retryable=False)
 
     reading_seconds = max(60, int(text_chars / 400 * 60))
@@ -443,6 +490,9 @@ def publish_article(item_id: str, extracted: Extracted, source: dict) -> dict:
         "text_chars": text_chars,
         "blocks": blocks,
     }
+    # Source-specific metadata is additive and may not shadow the fields above.
+    for key, value in (extra or {}).items():
+        article.setdefault(key, value)
 
     target_dir = storage.item_dir(item_id) / "article"
     target_dir.mkdir(parents=True, exist_ok=True)

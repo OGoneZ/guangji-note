@@ -7,7 +7,7 @@ is stored as a link so the user's intent is preserved, with an explicit
 
 from dataclasses import dataclass
 import re
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from urllib.parse import ParseResult, parse_qs, urlencode, urlparse, urlunparse
 
 URL_IN_TEXT = re.compile(r"https?://[^\s<>\"')]+", re.I)
 TRACKING_PARAMS = {
@@ -44,6 +44,11 @@ VIDEO_HOSTS = {
     "iesdouyin.com": "douyin",
     "kuaishou.com": "kuaishou",
 }
+
+WECHAT_HOST = "mp.weixin.qq.com"
+#: Identity parameters of a WeChat post; everything else (scene/chksm/srcid/…)
+#: is per-share noise that would otherwise create duplicate items.
+WECHAT_IDENTITY_PARAMS = ("__biz", "mid", "idx", "sn")
 
 
 @dataclass(frozen=True)
@@ -116,6 +121,9 @@ def parse_link(text: str) -> ParsedLink:
         source_id = segments[-1] if segments and re.fullmatch(r"[\w-]{6,}", segments[-1]) else None
         return ParsedLink("video", platform, source_id, raw.split("#")[0], raw)
 
+    if (parsed.hostname or "").lower() == WECHAT_HOST:
+        return _wechat_article(parsed, raw)
+
     # Any other http(s) page is treated as an article candidate. Whether it can
     # be archived is decided by the article adapter, not by collection.
     path = parsed.path or "/"
@@ -138,3 +146,33 @@ def _bilibili_from_bvid(bvid: str, page: str | None, raw: str) -> ParsedLink:
     if page_no > 1:
         canonical += f"?p={page_no}"
     return ParsedLink("video", "bilibili", source_id, canonical, raw)
+
+
+def _wechat_article(parsed: ParseResult, raw: str) -> ParsedLink:
+    """WeChat posts are articles with their own identity and state machine.
+
+    Two URL shapes exist: ``/s/<token>`` (short share link) and
+    ``/s?__biz=..&mid=..&idx=..&sn=..`` (canonical). The token is not derivable
+    from the query form, so the two do not collapse into one item; within each
+    shape the per-share noise (``scene``, ``chksm``, ``srcid``, ``from``) is
+    stripped so forwarding the same post twice stays a duplicate.
+    """
+    segments = [segment for segment in parsed.path.split("/") if segment]
+    token = segments[1] if len(segments) > 1 and segments[0] == "s" else ""
+
+    query = parse_qs(parsed.query, keep_blank_values=False)
+    identity = {key: query.get(key, [""])[0] for key in WECHAT_IDENTITY_PARAMS if query.get(key)}
+
+    if token:
+        canonical_path = f"/s/{token}"
+        source_id = token
+    else:
+        canonical_path = parsed.path or "/s"
+        biz, sn = identity.get("__biz", ""), identity.get("sn", "")
+        source_id = f"{biz}:{sn}" if biz and sn else (sn or "")
+
+    canonical = urlunparse((
+        "https", WECHAT_HOST, canonical_path, "",
+        urlencode(sorted(identity.items())), "",
+    ))
+    return ParsedLink("article", "wechat", source_id or None, canonical, raw)
