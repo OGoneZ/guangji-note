@@ -318,12 +318,13 @@ segment 是时间切片，复用会在语义（时间戳话术、按时间引用
 
 | 结论 | 落点 |
 | --- | --- |
-| 页面状态识别（deleted / violation / account_closed / risk_control / expired / migrated / bad_request / empty_page） | `services/wechat_article.py:classify_page`，错误码进 `job.error_code`，页面状态写 `item.source_status` |
+| 页面状态识别（deleted / violation / account_closed / risk_control / expired / migrated / bad_request / empty_page / paid_preview） | `services/wechat_article.py:classify_page`，错误码进 `job.error_code`，页面状态写 `item.source_status` |
 | 短内容（图片分享 / 文本分享）：`meta description` + `d.nick_name` + `picture_page_info_list`，按 `is_qr_code` 过滤 | `wechat_article._parse_short` / `_short_images` |
 | 长文：`#js_content` 为根，隐藏副本按 40 字切片重合率 ≥50% 才删 | `wechat_article._prune_hidden` |
 | 标题只认语义标签 / 编号 / 居中 | `wechat_article._heading_level`，结果写 `article.json:heading_source` |
 | 图片：`mmbiz.qpic.cn` 不传 Referer，其余按需；扩展名从 `Content-Type` 取；不按状态码判定 | `services/article_service._image_headers` / `download_images` |
 | 低产出显式失败，不静默产空笔记 | `extraction_low_yield`（`<80` 字且 0 图） |
+| **付费/试读文章显式失败**：服务端只给前 N% 正文，带半截正文成功归档会产出一份「看起来完整」的残缺笔记 | `classify_page` 读 `is_pay_subscribe` / `preview_percent` → `paid_preview`。语料里 2 篇命中（13%、17%），此前被当成完整长文 |
 | 剥离留 provenance | `article.stripped`（规则名 + 文本片段） |
 | 不复用 transcript 通道，改 `content_kind` | `GPTSource.content_kind`（`video`/`article`），仅在 prompt 模板、段渲染、chat 引用三处分叉 |
 | 笔记按 `heading_source` / `kind` / `style` 分叉，禁止时间轴标记 | `gpt/prompt.py:ARTICLE_BASE_PROMPT` + `prompt_builder.generate_article_prompt` |
@@ -335,8 +336,8 @@ segment 是时间切片，复用会在语义（时间戳话术、按时间引用
   采集去重、归档状态、笔记分支；其中视频 prompt 用**改动前的哈希**做 golden，确保视频路径逐字节不变。
 - `backend/tests/fixtures/wechat/`：7 篇真实页面压缩件（2.2–3.5 MB → 45–97 KB），
   由 `scripts/wechat_make_fixture.py` 生成，生成前会校验压缩件抽取结果与原页完全一致。
-- `scripts/wechat_fidelity.py`：97 篇语料的可见块覆盖率。当前 **77/82 完全无损，总缺失 6 块**（5391 块），
-  缺失项全部是发布方推广与免责声明，且都记在 `article.stripped` 里。
+- `scripts/wechat_fidelity.py`：97 篇语料的可见块覆盖率。当前 **75/80 完全无损，总缺失 6 块**（约 5300 块），
+  缺失项全部是发布方推广与免责声明，且都记在 `article.stripped` 里；另 2 篇因付费试读显式失败。
 
 仍未做：渲染型短内容页（`img_swiper_content`）的扩展通道选择器、旧 `routers/note.py::image_proxy` 的
 per-host Referer（旧视频栈，单独处理）、批量订阅/整号抓取（上游接口已死）。

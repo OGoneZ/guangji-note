@@ -45,6 +45,7 @@ const SOURCE_STATUS_HINT: Record<string, string> = {
   migrated: '这个公众号已迁移，请用新的文章链接重新收藏。',
   empty_page: '页面没有正文，链接可能已失效。',
   low_yield: '只抓到极少内容，可能是页面结构变化或被拦截。',
+  paid_preview: '这篇文章是付费或试读内容，微信只返回了前面一段，因此没有归档。',
 }
 
 export default function ContentDetailPage() {

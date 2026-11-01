@@ -95,6 +95,7 @@ SOURCE_STATUS = {
     "no_content": "empty_page",
     "short_content_empty": "empty_page",
     "extraction_low_yield": "low_yield",
+    "paid_preview": "paid_preview",
 }
 
 LOW_YIELD_CHARS = 80
@@ -187,6 +188,18 @@ def classify_page(soup: BeautifulSoup, html: str) -> str:
     for keys, code, message in PAGE_STATES:
         if any(key in blob for key in keys):
             raise WechatError(code, message)
+
+    # 付费/预览文章的正文在服务端只返回前面一段，后面的要靠微信内付费解锁。
+    # 带着半截正文成功归档，用户拿到的是一份「看起来完整」的残缺笔记，
+    # 比显式失败糟糕得多。
+    preview = re.search(r"preview_percent\s*:\s*'?\*?\s*(\d+)", html)
+    paid = re.search(r"is_pay_subscribe\s*[:=]\s*['\"]?(\d)", html)
+    if (paid and paid.group(1) == "1") or (preview and int(preview.group(1)) > 0):
+        percent = f"前 {preview.group(1)}% " if preview and int(preview.group(1)) > 0 else ""
+        raise WechatError(
+            "paid_preview",
+            f"这篇文章是付费或预览内容，服务端只返回{percent}正文，未归档以免产出残缺笔记",
+        )
 
     body = soup.select_one("#js_content")
     body_empty = body is not None and not body.get_text(strip=True)
@@ -350,6 +363,23 @@ def _replace_media(root: Tag, soup: BeautifulSoup) -> None:
             continue
         desc = (element.get("data-desc") or element.get("data-title") or "").strip()
         label = _media_label(element) + (f" {desc[:60]}" if desc else "")
+        replacement = soup.new_tag("p")
+        replacement.string = label
+        element.replace_with(replacement)
+
+
+def _placeholder_frames(root: Tag, soup: BeautifulSoup) -> None:
+    """An embedded video is content; leaving a hole where it was is not.
+
+    ``iframe`` is dropped as noise, so a real player has to become a placeholder
+    before that runs. Measured on the corpus the players live outside
+    ``#js_content``, so this only guards pages that inline one.
+    """
+    for element in list(root.find_all("iframe")):
+        if element.parent is None:
+            continue
+        source = (element.get("data-src") or element.get("src") or "").strip()
+        label = "[视频]" if "video" in (element.get("class") or [""])[0] or "v.qq.com" in source else "[嵌入内容]"
         replacement = soup.new_tag("p")
         replacement.string = label
         element.replace_with(replacement)
@@ -588,6 +618,7 @@ def _parse_body(soup: BeautifulSoup, html: str, url: str) -> WechatArticle:
         code_blocks[token] = _code_text(element)
         element.replace_with(soup.new_tag("p", string=token))
 
+    _placeholder_frames(root, soup)
     _drop_noise(root)
     _prune_hidden(root)
     _replace_media(root, soup)

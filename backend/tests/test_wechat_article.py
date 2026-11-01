@@ -492,3 +492,92 @@ def test_video_note_still_uses_the_video_branch(client, monkeypatch):
 
     assert captured["source"].content_kind == "video"
     assert captured["source"].heading_source == "none"
+
+
+# --------------------------------------------------------------------------
+# states and media that must not be silently reduced
+# --------------------------------------------------------------------------
+
+def test_paid_preview_fails_loudly_instead_of_archiving_half_an_article():
+    html = f"""
+    <html><body><div id="js_content"><p>前半段正文，付费之后才有后半段。{FILLER}</p></div>
+    <script>window.cgiData.is_pay_subscribe = '1'; preview_percent: '35';</script>
+    </body></html>
+    """
+    with pytest.raises(WechatError) as caught:
+        wechat_article.extract(html, SAMPLE_URL)
+    assert caught.value.code == "paid_preview"
+    assert "35%" in caught.value.message
+
+
+def test_paid_flag_is_ignored_when_zero():
+    """Every free page carries is_pay_subscribe='0'; only '1' matters."""
+    article = extract("article_semantic")
+    assert article.kind == "article"
+
+
+IFRAME_HTML = f"""
+<html><body><div id="js_content">
+  <p>视频前后的正文段落，用来确认占位符出现在正确的位置。{FILLER}</p>
+  <iframe class="video_iframe" data-src="https://v.qq.com/x/page/abc.html"></iframe>
+  <p>视频之后的正文段落，同样不能被丢掉。{FILLER}</p>
+</div></body></html>
+"""
+
+
+def test_embedded_video_becomes_a_placeholder_not_a_hole():
+    article = wechat_article.extract(IFRAME_HTML, SAMPLE_URL)
+    texts = [block.get("text") or "" for block in article.blocks]
+    assert any("[视频]" in text for text in texts)
+
+
+def test_article_qa_cites_real_block_anchors(client, monkeypatch):
+    """Articles have no timeline: Q&A must land on paragraph anchors."""
+    url = "https://mp.weixin.qq.com/s/SuHla75ppkRi6uow-lnWFg"
+    item_id, outcome = _archive(client, monkeypatch, url, fixture("article_semantic"))
+    assert outcome["status"] == "ready"
+
+    snapshot = client.get(f"/api/library/items/{item_id}/article").json()["data"]
+    block_ids = {block["id"] for block in snapshot["blocks"]}
+
+    _seed_provider()
+    from app.services import note_service
+
+    class Factory:
+        def from_config(self, _config):
+            class Message:
+                content = "结论见 [§2] 与 [02:00]。"
+
+            class Choice:
+                message = Message
+
+            class Response:
+                choices = [Choice]
+
+            class Completions:
+                @staticmethod
+                def create(**_kwargs):
+                    return Response()
+
+            class Chat:
+                completions = Completions
+
+            class Client:
+                chat = Chat
+
+            class GPT:
+                client = Client()
+                model = "test-model"
+
+            return GPT()
+
+    monkeypatch.setattr(note_service, "GPTFactory", Factory)
+    response = client.post(f"/api/library/items/{item_id}/ask", json={"question": "讲了什么"}).json()
+    assert response["data"] is not None, response
+    answer = response["data"]
+
+    assert answer["source"] == "article-body"
+    assert answer["timestamps_trusted"] is False
+    assert answer["citations"] == [], "文章没有时间轴，不能给出可跳转时间点"
+    assert answer["anchors"], "段落引用要能定位"
+    assert all(anchor["block_id"] in block_ids for anchor in answer["anchors"])
