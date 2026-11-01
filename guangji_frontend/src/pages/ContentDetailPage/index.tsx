@@ -33,6 +33,20 @@ const ARCHIVE_HINT: Record<string, string> = {
   missing: '记录显示已归档，但本地文件当前不可访问。',
 }
 
+// 页面状态比「归档失败」精确得多：微信的失败页也是 HTTP 200，
+// 只有把这些状态显示出来，用户才知道该重试还是该放弃。
+const SOURCE_STATUS_HINT: Record<string, string> = {
+  deleted: '原文已被作者删除，微信侧不再提供内容。收藏仍然保留。',
+  violation: '原文因违规被平台下架，无法再抓取。',
+  account_closed: '发布这篇内容的公众号已注销。',
+  risk_control: '微信返回了验证页，抓取被风控拦截。可以在浏览器里打开一次，稍后再重试。',
+  expired: '这个分享链接已过期，请回到公众号内重新分享。',
+  bad_request: '链接参数不完整，请粘贴完整文章链接。',
+  migrated: '这个公众号已迁移，请用新的文章链接重新收藏。',
+  empty_page: '页面没有正文，链接可能已失效。',
+  low_yield: '只抓到极少内容，可能是页面结构变化或被拦截。',
+}
+
 export default function ContentDetailPage() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
@@ -268,7 +282,8 @@ export default function ContentDetailPage() {
                 {item.kind === 'link'
                   ? '这条收藏只保存了链接，没有可自动抓取的正文。你仍然可以保留它，稍后自己阅读。'
                   : item.archive_status === 'failed'
-                    ? '可能是原页面需要登录、已下架，或是动态页面。收藏和笔记都还在，可以稍后重试。'
+                    ? SOURCE_STATUS_HINT[item.source_status] ??
+                      '可能是原页面需要登录、已下架，或是动态页面。收藏和笔记都还在，可以稍后重试。'
                     : '正文快照尚未生成。原链接失效后，这篇文章将无法再读到内容。'}
               </p>
               <div className="mt-5 flex flex-wrap justify-center gap-2">
