@@ -10,6 +10,7 @@ import LibrarySidebar, { type LibraryNav } from './components/LibrarySidebar'
 import {
   bulkAction,
   createCollection,
+  listJobs,
   getFacets,
   listCollections,
   listItems,
@@ -50,6 +51,7 @@ export default function LibraryPage() {
   const nav = navFromParams(params)
   const kind = (params.get('kind') ?? '') as '' | ItemKind
   const platform = params.get('platform') ?? ''
+  const tag = params.get('tag') ?? ''
   const sort = (params.get('sort') ?? 'new') as 'new' | 'old'
   const layout = (params.get('layout') ?? 'grid') as 'grid' | 'list'
   const urlQuery = params.get('q') ?? ''
@@ -86,6 +88,7 @@ export default function LibraryPage() {
       q: urlQuery,
       kind,
       platform,
+      tag,
       sort,
       later: nav.type === 'later' ? true : undefined,
       starred: nav.type === 'starred' ? true : undefined,
@@ -93,7 +96,7 @@ export default function LibraryPage() {
       collection_id: nav.type === 'collection' ? nav.id : '',
       limit: 24,
     }),
-    [urlQuery, kind, platform, sort, nav]
+    [urlQuery, kind, platform, tag, sort, nav]
   )
 
   const itemsQuery = useInfiniteQuery({
@@ -113,6 +116,11 @@ export default function LibraryPage() {
   })
 
   const facetsQuery = useQuery({ queryKey: queryKeys.facets(), queryFn: getFacets })
+  const jobsQuery = useQuery({
+    queryKey: ['library', 'jobs', 'summary'],
+    queryFn: () => listJobs(),
+    refetchInterval: 8000,
+  })
   const collectionsQuery = useQuery({ queryKey: queryKeys.collections(), queryFn: listCollections })
 
   const starMutation = useMutation({
@@ -155,6 +163,10 @@ export default function LibraryPage() {
     { value: 'new', label: '最近收藏' },
     { value: 'old', label: '最早收藏' },
   ]
+  const tagOptions = [
+    { value: '__all__', label: '所有标签' },
+    ...(facets?.tags ?? []).map(entry => ({ value: entry.name, label: `${entry.name}（${entry.count}）` })),
+  ]
   const folderOptions = (collectionsQuery.data ?? []).map(entry => ({ value: entry.id, label: entry.name }))
 
   function toggleSelected(id: string) {
@@ -166,6 +178,10 @@ export default function LibraryPage() {
       <LibrarySidebar
         nav={nav}
         facets={facets}
+        queueCounts={{
+          active: (jobsQuery.data ?? []).filter(job => ['queued', 'running', 'verifying'].includes(job.status)).length,
+          failed: (jobsQuery.data ?? []).filter(job => job.status === 'failed').length,
+        }}
         onNavigate={next => {
           const nextParams = new URLSearchParams()
           if (next.type === 'collection') {
@@ -176,6 +192,7 @@ export default function LibraryPage() {
           }
           if (kind) nextParams.set('kind', kind)
           if (platform) nextParams.set('platform', platform)
+          if (tag) nextParams.set('tag', tag)
           if (urlQuery) nextParams.set('q', urlQuery)
           if (sort !== 'new') nextParams.set('sort', sort)
           if (layout !== 'grid') nextParams.set('layout', layout)
@@ -365,6 +382,13 @@ export default function LibraryPage() {
                       value={platform || '__all__'}
                       onChange={value => updateParams({ platform: value === '__all__' ? null : value })}
                       options={platformOptions}
+                    />
+                    <LibrarySelect
+                      variant="filter"
+                      ariaLabel="标签"
+                      value={tag || '__all__'}
+                      onChange={value => updateParams({ tag: value === '__all__' ? null : value })}
+                      options={tagOptions}
                     />
                     <LibrarySelect
                       variant="filter"

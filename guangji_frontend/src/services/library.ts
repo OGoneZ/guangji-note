@@ -78,6 +78,10 @@ export interface ArchiveJob {
   max_attempts: number
   error_code: string
   error_message: string
+  cancel_requested: boolean
+  created_at: string | null
+  started_at: string | null
+  finished_at: string | null
 }
 
 export const archiveItem = (id: string): Promise<{ job: ArchiveJob; created: boolean }> =>
@@ -192,3 +196,27 @@ export const bulkAction = (
   collectionId = ''
 ): Promise<{ updated: number; action: string; item_ids: string[] }> =>
   request.post('/library/items/bulk', { item_ids: itemIds, action, collection_id: collectionId })
+
+export interface LibraryPreferences {
+  archive_on_collect: boolean
+  note_on_collect: boolean
+  note_style: string
+}
+
+export const getPreferences = (): Promise<LibraryPreferences> =>
+  request.get('/library/preferences')
+
+export const updatePreferences = (
+  patch: Partial<LibraryPreferences>
+): Promise<LibraryPreferences> => request.patch('/library/preferences', patch)
+
+export interface TrashPreview {
+  items: number
+  files: number
+  bytes: number
+}
+
+export const trashPreview = (): Promise<TrashPreview> => request.get('/library/trash/preview')
+
+export const purgeTrash = (): Promise<{ items: number; folders: number }> =>
+  request.post('/library/trash/purge?confirm=true', undefined, { suppressToast: true })

@@ -7,8 +7,8 @@ interface RootLayoutProps {
 }
 
 export const metadata = {
-  title: '广记 - 视频笔记生成器',
-  description: '通过视频链接结合大模型自动生成对应的笔记',
+  title: '广记 · 个人内容收藏库',
+  description: '把值得留下的视频与文章收进本地收藏库，需要时再让 AI 帮忙理解',
 }
 
 const RootLayout: FC<RootLayoutProps> = ({ children }) => {

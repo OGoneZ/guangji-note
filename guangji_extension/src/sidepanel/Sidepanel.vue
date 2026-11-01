@@ -5,7 +5,7 @@ import { tasks, tasksReady, settingsReady, upsertTask } from '~/logic/storage'
 import type { TaskRecord } from '~/logic/types'
 import { getTaskDisplayTitle } from '~/logic/task-display'
 
-type ViewMode = 'markdown' | 'mindmap' | 'chat'
+type ViewMode = 'markdown' | 'mindmap'
 
 const activeTaskId = ref<string>('')
 const activeTask = computed<TaskRecord | undefined>(() => tasks.value?.find(t => t.taskId === activeTaskId.value))
@@ -257,11 +257,6 @@ onUnmounted(() => {
           :class="viewMode === 'mindmap' ? 'bg-blue-600 text-white' : 'hover:bg-gray-100 text-gray-700'"
           @click="viewMode = 'mindmap'"
         >思维导图</button>
-        <button
-          class="px-2 py-1 rounded"
-          :class="viewMode === 'chat' ? 'bg-blue-600 text-white' : 'hover:bg-gray-100 text-gray-700'"
-          @click="viewMode = 'chat'"
-        >AI 问答</button>
         <div class="flex-1" />
         <button
           v-if="viewMode === 'markdown'"
@@ -301,11 +296,6 @@ onUnmounted(() => {
           v-else-if="isDone && activeTask.result?.markdown && viewMode === 'mindmap'"
           ref="mindMapRef"
           :markdown="activeTask.result.markdown"
-          class="h-full"
-        />
-        <ChatPanel
-          v-else-if="isDone && viewMode === 'chat'"
-          :task-id="activeTask.taskId"
           class="h-full"
         />
         <div v-else-if="isFailed" class="p-4 text-sm text-red-600">

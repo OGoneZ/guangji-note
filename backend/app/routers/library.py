@@ -5,10 +5,16 @@ HTTP status plus a stable machine code so clients can react without parsing
 prose.
 """
 
+import io
 import mimetypes
+from pathlib import Path
+import os
+import tempfile
+import zipfile
 from typing import Any, Iterator, Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -624,3 +630,176 @@ def bulk(body: BulkRequest, db: Session = Depends(get_db)):
         db.rollback()
         return failure(err)
     return R.success(data=data, msg=f"已更新 {data.get('updated', 0)} 条收藏")
+
+
+# --------------------------------------------------------------------------
+# export
+# --------------------------------------------------------------------------
+
+EXPORT_KINDS = {
+    "note": ("note", "笔记.md", "text/markdown; charset=utf-8"),
+    "transcript": ("transcript", "逐字稿.txt", "text/plain; charset=utf-8"),
+    "subtitles": ("subtitles", "字幕.vtt", "text/vtt; charset=utf-8"),
+}
+
+
+def _export_body(db: Session, item_id: str, kind: str) -> str:
+    if kind == "note":
+        note = note_service.latest_note(db, item_id)
+        if not note:
+            raise FileNotFoundError("还没有笔记版本")
+        return f"# {db.get(lib.LibraryItem, item_id).title}\n\n{note['content']}"
+    if kind == "transcript":
+        data = transcript_service.load(db, item_id)
+        if not data:
+            raise FileNotFoundError("还没有逐字稿")
+        stamp = lambda seconds: f"[{int(seconds // 60):02d}:{int(seconds % 60):02d}]"  # noqa: E731
+        return "\n".join(f"{stamp(seg['start'])} {seg['text']}" for seg in data["segments"])
+    if kind == "subtitles":
+        path = storage.item_dir(item_id) / "subtitles" / "subtitles.vtt"
+        if not path.is_file():
+            raise FileNotFoundError("还没有字幕文件")
+        return path.read_text(encoding="utf-8")
+    raise ValueError(kind)
+
+
+@router.get("/library/items/{item_id}/export/{kind}")
+def export_text(item_id: str, kind: str, db: Session = Depends(get_db)):
+    if kind not in EXPORT_KINDS:
+        return JSONResponse(status_code=400, content={"code": "export_unsupported", "msg": "不支持的导出类型", "data": None})
+    try:
+        lib.get_item(db, item_id)
+        body = _export_body(db, item_id, kind)
+    except lib.LibraryError as err:
+        return failure(err)
+    except FileNotFoundError as exc:
+        return JSONResponse(status_code=404, content={"code": "export_not_ready", "msg": str(exc), "data": None})
+
+    entry, filename, media_type = EXPORT_KINDS[kind]
+    # RFC 5987: the header must stay ASCII, so percent-encode the UTF-8 name.
+    headers = {"content-disposition": f"attachment; filename*=UTF-8''{quote(filename)}"}
+    return StreamingResponse(iter([body.encode("utf-8")]), media_type=media_type, headers=headers)
+
+
+@router.get("/library/items/{item_id}/export-package.zip")
+def export_package(item_id: str, background: BackgroundTasks, db: Session = Depends(get_db)):
+    """Everything that exists for this item, zipped.
+
+    Only files that are actually present are added; the archive never gains a
+    fake entry just because the UI has a button for it.
+    """
+    try:
+        item = lib.get_item(db, item_id)
+    except lib.LibraryError as err:
+        return failure(err)
+
+    folder = storage.item_dir(item_id)
+    if not folder.is_dir():
+        return JSONResponse(status_code=404, content={"code": "export_not_ready", "msg": "本地还没有这份内容的归档", "data": None})
+
+    handle, temp_path = tempfile.mkstemp(prefix="guangji-export-", suffix=".zip")
+    os.close(handle)
+    try:
+        with zipfile.ZipFile(temp_path, "w", zipfile.ZIP_DEFLATED) as bundle:
+            for root, _dirs, files in os.walk(folder):
+                for name in files:
+                    full = os.path.join(root, name)
+                    bundle.write(full, os.path.relpath(full, folder))
+            notes = note_service.list_notes(db, item_id)
+            if notes:
+                latest = note_service.get_note(db, item_id, notes[0]["id"])
+                bundle.writestr("笔记.md", f"# {item.title}\n\n{latest['content']}")
+            personal = db.get(lib.PersonalNote, item_id)
+            if personal and personal.content.strip():
+                bundle.writestr("自己的想法.md", personal.content)
+    except Exception:  # noqa: BLE001
+        logger.exception("export package failed")
+        os.unlink(temp_path)
+        return JSONResponse(status_code=500, content={"code": "export_failed", "msg": "打包失败，请稍后再试", "data": None})
+
+    background.add_task(lambda: os.path.exists(temp_path) and os.unlink(temp_path))
+    filename = f"{item.title[:40] or item_id}.zip"
+    return FileResponse(
+        temp_path,
+        media_type="application/zip",
+        headers={"content-disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
+        background=background,
+    )
+
+
+# --------------------------------------------------------------------------
+# preferences
+# --------------------------------------------------------------------------
+
+class PreferencesRequest(BaseModel):
+    archive_on_collect: bool | None = None
+    note_on_collect: bool | None = None
+    note_style: str | None = None
+
+
+@router.get("/library/preferences")
+def get_preferences(db: Session = Depends(get_db)):
+    return R.success(data=lib.read_preferences(db))
+
+
+@router.patch("/library/preferences")
+def patch_preferences(body: PreferencesRequest, db: Session = Depends(get_db)):
+    patch = body.model_dump(exclude_unset=True, exclude_none=True)
+    data = lib.write_preferences(db, patch)
+    db.commit()
+    return R.success(data=data)
+
+
+# --------------------------------------------------------------------------
+# trash maintenance
+# --------------------------------------------------------------------------
+
+@router.get("/library/trash/preview")
+def trash_preview(db: Session = Depends(get_db)):
+    from app.db.models.library import LibraryItem
+
+    rows = db.execute(select(LibraryItem).where(LibraryItem.trashed_at.is_not(None))).scalars().all()
+    files = 0
+    total_bytes = 0
+    for item in rows:
+        folder = storage.item_dir(item.id)
+        if not folder.is_dir():
+            continue
+        for root, _dirs, names in os.walk(folder):
+            for name in names:
+                files += 1
+                try:
+                    total_bytes += (Path(root) / name).stat().st_size
+                except OSError:
+                    continue
+    return R.success(data={"items": len(rows), "files": files, "bytes": total_bytes})
+
+
+@router.post("/library/trash/purge")
+def trash_purge(confirm: bool = False, db: Session = Depends(get_db)):
+    """Permanently remove trashed items and their archive folders.
+
+    Requires an explicit ``confirm`` flag: this is the only destructive action
+    in the library and it must never run as a side effect of something else.
+    """
+    import shutil
+    from app.db.models.library import LibraryItem
+
+    if not confirm:
+        return JSONResponse(
+            status_code=400,
+            content={"code": "confirmation_required", "msg": "清空回收站需要显式确认", "data": None},
+        )
+
+    rows = db.execute(select(LibraryItem).where(LibraryItem.trashed_at.is_not(None))).scalars().all()
+    removed_items = 0
+    removed_dirs = 0
+    for item in rows:
+        folder = storage.item_dir(item.id)
+        if folder.is_dir():
+            shutil.rmtree(folder, ignore_errors=True)
+            removed_dirs += 1
+        db.delete(item)
+        removed_items += 1
+    db.flush()
+    return R.success(data={"items": removed_items, "folders": removed_dirs}, msg="回收站已清空")

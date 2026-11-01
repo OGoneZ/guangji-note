@@ -315,3 +315,87 @@ def test_in_progress_filter_semantics(client):
     first_ids = {item["id"] for item in first_page}
     assert middle not in first_ids, "该条目应落在第二页，才能证明过滤与分页无关"
     assert middle in ids
+
+
+# --------------------------------------------------------------------------
+# 10. article reading counts as progress (not only video seconds)
+# --------------------------------------------------------------------------
+
+def test_article_anchor_makes_item_resumable(client):
+    from app.services import library_service
+
+    item_id = _item(client, "https://example.com/posts/resume-me", "阅读中的文章")
+    with SessionLocal() as db:
+        library_service.save_progress(db, item_id, anchor={"block": "b40", "offset": 0.5})
+        db.commit()
+
+    resumed = client.get("/api/library/items", params={"in_progress": "true"}).json()["data"]["items"]
+    assert [item["id"] for item in resumed] == [item_id], "只保存段落锚点的文章也应出现在继续阅读里"
+
+
+# --------------------------------------------------------------------------
+# 11. short Chinese queries still search the body (no silent degradation)
+# --------------------------------------------------------------------------
+
+def test_two_character_query_searches_transcript_and_notes(client):
+    item_id = _item(client, "https://www.bilibili.com/video/BV1u9em63E2q", "短词检索")
+    _seed_transcript(item_id)
+    with SessionLocal() as db:
+        transcript = db.get(transcript_service.Transcript, item_id)
+        transcript.full_text = "我们在咖啡厅聊了麻雀与城市的关系"
+        db.commit()
+
+    for query in ("咖啡", "麻雀"):
+        hits = client.get("/api/library/items", params={"q": query}).json()["data"]["items"]
+        assert [item["id"] for item in hits] == [item_id], f"{query} 应命中转写正文"
+
+
+# --------------------------------------------------------------------------
+# 12. export
+# --------------------------------------------------------------------------
+
+def _ready_article(client, monkeypatch, item_id):
+    monkeypatch.setattr(article_service, "fetch_html", lambda url: (url, ARTICLE_HTML))
+    monkeypatch.setattr(article_service, "download_images", lambda images, iid: {})
+    job = client.post(f"/api/library/items/{item_id}/archive").json()["data"]["job"]
+    job_service.execute_job(job["id"])
+
+
+def test_export_note_transcript_and_subtitles(client, monkeypatch, provider):
+    video = _item(client, "https://www.bilibili.com/video/BV1u9em63E2q", "导出测试")
+    _seed_transcript(video)
+    null = transcript_service.write_vtt(video, SEGMENTS)
+    with SessionLocal() as db:
+        db.add(Asset(item_id=video, kind="subtitle", rel_path=storage.relative_to_archive(null),
+                     bytes=null.stat().st_size))
+        note_service.persist(db, video, {"markdown": "## 要点\n\n- 导出正文", "model_name": "m"})
+        db.commit()
+
+    note = client.get(f"/api/library/items/{video}/export/note")
+    assert note.status_code == 200 and "导出正文" in note.text
+    assert "attachment" in note.headers["content-disposition"]
+
+    transcript = client.get(f"/api/library/items/{video}/export/transcript")
+    assert transcript.status_code == 200 and "[01:05]" in transcript.text
+
+    subs = client.get(f"/api/library/items/{video}/export/subtitles")
+    assert subs.status_code == 200 and subs.text.startswith("WEBVTT")
+
+    package = client.get(f"/api/library/items/{video}/export-package.zip")
+    assert package.status_code == 200
+    assert package.headers["content-type"] == "application/zip"
+    import io, zipfile
+    with zipfile.ZipFile(io.BytesIO(package.content)) as bundle:
+        names = bundle.namelist()
+    assert any(name.endswith("subtitles.vtt") for name in names)
+    assert "笔记.md" in names
+
+
+def test_export_reports_missing_artifacts_instead_of_faking(client):
+    item_id = _item(client, "https://example.com/posts/nothing-yet", "还没内容")
+    for kind in ("note", "transcript", "subtitles"):
+        response = client.get(f"/api/library/items/{item_id}/export/{kind}")
+        assert response.status_code == 404, kind
+        assert response.json()["code"] == "export_not_ready"
+    package = client.get(f"/api/library/items/{item_id}/export-package.zip")
+    assert package.status_code == 404

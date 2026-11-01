@@ -35,6 +35,7 @@ export default function ContentDetailPage() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const [tagDraft, setTagDraft] = useState('')
   const [note, setNote] = useState('')
   const [noteLoaded, setNoteLoaded] = useState(false)
   const [focus, setFocus] = useState(false)
@@ -233,15 +234,42 @@ export default function ContentDetailPage() {
                 ))}
               </div>
 
-              {item.tags.length > 0 && (
-                <div className="mt-4 flex flex-wrap gap-1.5">
-                  {item.tags.map(tag => (
-                    <span key={tag} className="rounded bg-[#f1f4ee] px-2 py-0.5 text-[10px] text-[#6b7a6b]">
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              )}
+              <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                {item.tags.map(tag => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1 rounded bg-[#f1f4ee] px-2 py-0.5 text-[10px] text-[#6b7a6b]"
+                  >
+                    {tag}
+                    <button
+                      type="button"
+                      aria-label={`移除标签 ${tag}`}
+                      onClick={() => patch.mutate({ tags: item.tags.filter(value => value !== tag) })}
+                      className="lib-focus text-muted hover:text-warn"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+                <form
+                  onSubmit={event => {
+                    event.preventDefault()
+                    const value = tagDraft.trim()
+                    if (!value || item.tags.includes(value)) return
+                    patch.mutate({ tags: [...item.tags, value] })
+                    setTagDraft('')
+                  }}
+                >
+                  <input
+                    value={tagDraft}
+                    onChange={event => setTagDraft(event.target.value)}
+                    placeholder="+ 标签"
+                    aria-label="添加标签"
+                    maxLength={60}
+                    className="lib-focus w-[92px] rounded border border-dashed border-line bg-transparent px-1.5 py-0.5 text-[10px] text-ink placeholder:text-muted"
+                  />
+                </form>
+              </div>
             </>
           )}
 
@@ -276,6 +304,45 @@ export default function ContentDetailPage() {
                   {archive.isPending ? '正在排队…' : '归档到本地'}
                 </button>
               )}
+
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="text-muted">导出</span>
+              {[
+                { kind: 'note', label: '笔记', ready: item.note_status === 'ready' },
+                { kind: 'transcript', label: '逐字稿', ready: item.transcript_status === 'ready' },
+                { kind: 'subtitles', label: '字幕', ready: item.transcript_status === 'ready' },
+              ].map(entry =>
+                entry.ready ? (
+                  <a
+                    key={entry.kind}
+                    href={`/api/library/items/${item.id}/export/${entry.kind}`}
+                    className="lib-focus rounded border border-line bg-paper px-2 py-1 text-ink-soft hover:bg-accent-soft"
+                  >
+                    {entry.label}
+                  </a>
+                ) : (
+                  <span
+                    key={entry.kind}
+                    title="还没有可导出的内容"
+                    className="cursor-not-allowed rounded border border-dashed border-line px-2 py-1 text-muted/60"
+                  >
+                    {entry.label}
+                  </span>
+                )
+              )}
+              {item.archive_status === 'ready' ? (
+                <a
+                  href={`/api/library/items/${item.id}/export-package.zip`}
+                  className="lib-focus rounded border border-line bg-paper px-2 py-1 text-ink-soft hover:bg-accent-soft"
+                >
+                  归档包 .zip
+                </a>
+              ) : (
+                <span className="cursor-not-allowed rounded border border-dashed border-line px-2 py-1 text-muted/60">
+                  归档包 .zip
+                </span>
+              )}
+            </div>
           </section>
 
           {item.kind === 'video' && item.archive_status !== 'ready' && (

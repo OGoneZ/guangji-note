@@ -4,6 +4,7 @@ import { BookOpen, ListOrdered, Loader2, MessageCircle, ScrollText, Sparkles } f
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import toast from 'react-hot-toast'
+import LibrarySelect from '@/components/library/LibrarySelect'
 import type { ContentItemDetail } from '@/types/library'
 import {
   askItem,
@@ -184,20 +185,19 @@ export default function InsightPanel({ item, onSeek }: InsightPanelProps) {
             {versions.length > 0 && (
               <>
                 <div className="mb-3 flex flex-wrap items-center gap-2 text-[10px] text-muted">
-                  <select
-                    aria-label="笔记版本"
-                    value={activeVersionId}
-                    onChange={event => setVersionId(event.target.value)}
-                    className="lib-focus rounded border border-line bg-paper px-1.5 py-1 text-[10px]"
-                  >
-                    {versions.map((version, index) => (
-                      <option key={version.id} value={version.id}>
-                        {index === 0 ? '最新 · ' : ''}
-                        {(version.created_at ?? '').slice(5, 16).replace('T', ' ')}
-                        {version.model_name ? ` · ${version.model_name}` : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="w-[190px]">
+                    <LibrarySelect
+                      variant="filter"
+                      ariaLabel="笔记版本"
+                      value={activeVersionId}
+                      onChange={setVersionId}
+                      options={versions.map((version, index) => ({
+                        value: version.id,
+                        label: `${index === 0 ? '最新 · ' : ''}${(version.created_at ?? '').slice(5, 16).replace('T', ' ')}`,
+                        description: version.model_name || undefined,
+                      }))}
+                    />
+                  </div>
                   <span>{versions.length} 个版本</span>
                   <button
                     type="button"

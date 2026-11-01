@@ -133,34 +133,8 @@ export async function downloadTranscriberModel(modelSize: WhisperModelSize, tran
 }
 
 // ---- RAG Chat ----
-export interface ChatMessage {
-  role: 'user' | 'assistant' | 'system'
-  content: string
-}
 
-export async function indexChatTask(taskId: string): Promise<void> {
-  await request('/api/chat/index', {
-    method: 'POST',
-    body: JSON.stringify({ task_id: taskId }),
-  })
-}
 
-export async function getChatStatus(taskId: string): Promise<{ status: 'idle' | 'indexing' | 'indexed' | 'failed', indexed: boolean }> {
-  return request(`/api/chat/status?task_id=${encodeURIComponent(taskId)}`)
-}
-
-export async function askChat(payload: {
-  task_id: string
-  question: string
-  history: ChatMessage[]
-  provider_id: string
-  model_name: string
-}): Promise<unknown> {
-  return request('/api/chat/ask', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
-}
 
 // ---- Monitor ----
 export async function getDeployStatus(): Promise<DeployStatus> {
@@ -177,25 +151,54 @@ export async function getSysHealth(): Promise<{ ok: boolean, msg?: string }> {
   }
 }
 
+/**
+ * 收藏到广记收藏库（新 API）。
+ *
+ * 旧接口 /api/generate_note 与 /api/task_status 已随工作区一起下线，扩展现在
+ * 只负责「收藏 + 可选归档/笔记」，进度通过任务列表查询。
+ */
 export async function generateNote(payload: GenerateRequest): Promise<{ task_id: string }> {
-  return request<{ task_id: string }>('/api/generate_note', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
+  const body = {
+    url: payload.video_url,
+    title: '',
+    collection_ids: [],
+    tags: [],
+    archive: true,
+    note: true,
+    style: payload.style || '',
+  }
+  const res = await request<{ item: { id: string }, created: boolean, jobs: unknown[] }>(
+    '/api/library/items',
+    { method: 'POST', body: JSON.stringify(body) },
+  )
+  return { task_id: res.item.id }
+}
+
+interface LibraryJob {
+  id: string
+  kind: string
+  status: 'queued' | 'running' | 'ready' | 'failed' | 'canceled'
+  stage: string
+  error_message: string
 }
 
 export async function getTaskStatus(taskId: string): Promise<TaskStatusResponse> {
-  // /task_status 永远 HTTP 200；body 是 ResponseWrapper：
-  //   成功：{code:0, data:{status, message, task_id, result?}}
-  //   任务失败：{code:500, msg:'xxx', data:null}
-  // 这里手动拆，把任务失败翻译成 status:'FAILED'，避免 request() 抛错让 UI 收不到状态
-  const res = await fetch(`${backendUrl()}/api/task_status/${taskId}`)
-  if (!res.ok)
-    throw new Error(`HTTP ${res.status}`)
-  const body = (await res.json()) as { code: number, msg: string, data: TaskStatusResponse | null }
-  if (body.code === 0 && body.data)
-    return body.data
-  return { status: 'FAILED', message: body.msg || '任务失败', task_id: taskId }
+  const jobs = await request<LibraryJob[]>(
+    `/api/library/jobs?item_id=${encodeURIComponent(taskId)}`,
+  )
+  if (!jobs.length)
+    return { status: 'SUCCESS', message: '已收藏', task_id: taskId }
+
+  const failed = jobs.find(job => job.status === 'failed')
+  if (failed)
+    return { status: 'FAILED', message: failed.error_message || `${failed.kind} 失败`, task_id: taskId }
+
+  if (jobs.some(job => job.status === 'running'))
+    return { status: 'DOWNLOADING', message: '正在处理', task_id: taskId }
+  if (jobs.some(job => job.status === 'queued'))
+    return { status: 'PENDING', message: '等待处理', task_id: taskId }
+
+  return { status: 'SUCCESS', message: '已归档', task_id: taskId }
 }
 
 export async function ping(): Promise<boolean> {

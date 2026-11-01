@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Archive, FolderPlus, Link2, Sparkles } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import LibrarySelect from '@/components/library/LibrarySelect'
-import { createCollection, createItem } from '@/services/library'
+import { createCollection, createItem, getPreferences } from '@/services/library'
 import type { LibraryCollection } from '@/types/library'
 
 interface CollectDialogProps {
@@ -40,6 +40,7 @@ export default function CollectDialog({
   const [url, setUrl] = useState('')
   const [title, setTitle] = useState('')
   const [collectionId, setCollectionId] = useState(defaultCollectionId)
+  const preferences = useQuery({ queryKey: ['library', 'preferences'], queryFn: getPreferences })
   const [archive, setArchive] = useState(true)
   const [note, setNote] = useState(false)
   const [style, setStyle] = useState('')
@@ -51,13 +52,13 @@ export default function CollectDialog({
       setUrl('')
       setTitle('')
       setCollectionId(defaultCollectionId)
-      setArchive(true)
-      setNote(false)
-      setStyle('')
+      setArchive(preferences.data?.archive_on_collect ?? true)
+      setNote(preferences.data?.note_on_collect ?? false)
+      setStyle(preferences.data?.note_style ?? '')
       setAdvanced(false)
       setError('')
     }
-  }, [open, defaultCollectionId])
+  }, [open, defaultCollectionId, preferences.data])
 
   const mutation = useMutation({
     mutationFn: createItem,

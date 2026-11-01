@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Archive, Clock, FolderPlus, Grid2x2, Settings, Star } from 'lucide-react'
+import { Archive, Clock, FolderPlus, Grid2x2, ListChecks, Settings, Star } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import type { LibraryFacets } from '@/types/library'
 
@@ -10,6 +10,7 @@ export type LibraryNav =
 interface LibrarySidebarProps {
   nav: LibraryNav
   facets?: LibraryFacets
+  queueCounts?: { active: number; failed: number }
   onNavigate: (nav: LibraryNav) => void
   onCreateCollection: (name: string) => Promise<void>
 }
@@ -24,6 +25,7 @@ const NAV_ITEMS = [
 export default function LibrarySidebar({
   nav,
   facets,
+  queueCounts,
   onNavigate,
   onCreateCollection,
 }: LibrarySidebarProps) {
@@ -165,6 +167,23 @@ export default function LibrarySidebar({
       </nav>
 
       <div className="mt-auto pt-6">
+        <button
+          type="button"
+          onClick={() => navigate('/queue')}
+          className="lib-focus flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 text-[12px] text-[#5f6b62] hover:bg-[#e2e8df]"
+        >
+          <ListChecks className="h-4 w-4" aria-hidden="true" />
+          处理队列
+          {queueCounts && (queueCounts.active > 0 || queueCounts.failed > 0) && (
+            <span
+              className={`ml-auto rounded px-1.5 py-0.5 text-[10px] ${
+                queueCounts.failed > 0 ? 'bg-[#f7ece6] text-warn' : 'bg-accent-soft text-accent'
+              }`}
+            >
+              {queueCounts.active + queueCounts.failed}
+            </span>
+          )}
+        </button>
         <button
           type="button"
           onClick={() => navigate('/settings')}

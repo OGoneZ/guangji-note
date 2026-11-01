@@ -17,8 +17,9 @@ from sqlalchemy.orm import Session
 
 from app.db.models.library import (
     Annotation,
-    Transcript,
+    LibrarySetting,
     NoteVersion,
+    Transcript,
     Collection,
     ItemCollection,
     ItemProgress,
@@ -480,23 +481,24 @@ def list_items(
         stmt = stmt.where(LibraryItem.note_status == note_status)
     if in_progress:
         # "Continue watching/reading" must not depend on which page the item
-        # happens to be on, so it is a server-side filter.
-        progress = select(ItemProgress.item_id).where(
-            ItemProgress.position_seconds.is_not(None),
-            ItemProgress.position_seconds > 5,
-        )
-        started = {row[0] for row in db.execute(progress).all()}
-        resumed = []
-        for item_id in started:
-            row = db.execute(
-                select(ItemProgress.position_seconds).where(ItemProgress.item_id == item_id)
-            ).scalar_one_or_none()
-            duration = db.execute(
-                select(LibraryItem.duration_seconds).where(LibraryItem.id == item_id)
-            ).scalar_one_or_none()
-            if row is None:
+        # happens to be on, so it is a server-side filter. Articles only have a
+        # paragraph anchor, so an anchor counts as progress too.
+        rows = db.execute(
+            select(
+                ItemProgress.item_id,
+                ItemProgress.position_seconds,
+                ItemProgress.anchor,
+                LibraryItem.duration_seconds,
+            ).join(LibraryItem, LibraryItem.id == ItemProgress.item_id)
+        ).all()
+
+        resumed: list[str] = []
+        for item_id, position, anchor, duration in rows:
+            has_anchor = bool(json.loads(anchor or "{}"))
+            started = position is not None and float(position) > 5
+            if not started and not has_anchor:
                 continue
-            if duration and row >= float(duration) - 5:
+            if duration and position is not None and float(position) >= float(duration) - 5:
                 continue  # finished: not "continue" material
             resumed.append(item_id)
         stmt = stmt.where(LibraryItem.id.in_(resumed) if resumed else false())
@@ -528,12 +530,20 @@ def list_items(
             # Indexed search covers title, author, transcript and notes.
             stmt = stmt.where(LibraryItem.id.in_(ids) if ids else false())
         else:
+            # Short queries cannot use the trigram index; search the same
+            # sources the index covers so 2-character Chinese words still work.
             stmt = stmt.where(
                 LibraryItem.title.ilike(needle)
                 | LibraryItem.author.ilike(needle)
                 | LibraryItem.excerpt.ilike(needle)
                 | LibraryItem.id.in_(
                     select(ItemTag.item_id).join(Tag, Tag.id == ItemTag.tag_id).where(Tag.name.ilike(needle))
+                )
+                | LibraryItem.id.in_(
+                    select(Transcript.item_id).where(Transcript.full_text.ilike(needle))
+                )
+                | LibraryItem.id.in_(
+                    select(NoteVersion.item_id).where(NoteVersion.content.ilike(needle))
                 )
             )
 
@@ -774,3 +784,44 @@ def bulk_update(db: Session, item_ids: list[str], action: str, collection_id: st
         item.updated_at = now
     db.flush()
     return {"updated": len(items), "action": action, "item_ids": [item.id for item in items]}
+
+
+# --------------------------------------------------------------------------
+# library preferences (non-sensitive defaults)
+# --------------------------------------------------------------------------
+
+DEFAULT_PREFERENCES = {
+    "archive_on_collect": True,
+    "note_on_collect": False,
+    "note_style": "",
+}
+
+
+def read_preferences(db: Session) -> dict:
+    row = db.get(LibrarySetting, "preferences")
+    if row is None:
+        return dict(DEFAULT_PREFERENCES)
+    try:
+        stored = json.loads(row.value) or {}
+    except ValueError:
+        return dict(DEFAULT_PREFERENCES)
+    return {**DEFAULT_PREFERENCES, **{k: v for k, v in stored.items() if k in DEFAULT_PREFERENCES}}
+
+
+def write_preferences(db: Session, patch: dict) -> dict:
+    current = read_preferences(db)
+    for key, value in patch.items():
+        if key not in DEFAULT_PREFERENCES:
+            continue
+        if key in ("archive_on_collect", "note_on_collect"):
+            current[key] = bool(value)
+        else:
+            current[key] = str(value)[:120]
+    row = db.get(LibrarySetting, "preferences")
+    if row is None:
+        row = LibrarySetting(key="preferences")
+        db.add(row)
+    row.value = json.dumps(current, ensure_ascii=False)
+    row.updated_at = utcnow()
+    db.flush()
+    return current
