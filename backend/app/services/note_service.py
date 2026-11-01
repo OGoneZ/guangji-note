@@ -171,11 +171,13 @@ def context_segments(db: Session, item_id: str) -> tuple[list[dict], bool, str]:
     return [], False, ""
 
 
-def _segments(db: Session, item_id: str) -> list[TranscriptSegment]:
-    segments, _trusted, _source = context_segments(db, item_id)
+def _segments(db: Session, item_id: str) -> tuple[list[TranscriptSegment], str]:
+    """(segments, source) — ``source`` is "article-body" for articles, which
+    selects the article prompt branch."""
+    segments, _trusted, source = context_segments(db, item_id)
     if not segments:
         raise NoteError("transcript_required", "需要先完成转写，才能生成笔记", retryable=False)
-    return [TranscriptSegment(start=s["start"], end=s["end"], text=s["text"]) for s in segments]
+    return [TranscriptSegment(start=s["start"], end=s["end"], text=s["text"]) for s in segments], source
 
 
 def generate(db: Session, item_id: str, *, style: str = "",
@@ -184,8 +186,21 @@ def generate(db: Session, item_id: str, *, style: str = "",
     if item is None:
         raise NoteError("item_not_found", "收藏不存在", retryable=False)
 
-    segments = _segments(db, item_id)
+    segments, body_source = _segments(db, item_id)
     config, chosen = resolve_model(db, provider_id, model_name)
+
+    # An article body has no timeline: sending it through the video template
+    # would put "0:00:00 - " in front of every paragraph and ask for time
+    # markers that cannot exist.
+    article_switches: dict = {}
+    if body_source == "article-body":
+        snapshot = article_service.load_article(item_id) or {}
+        article_switches = {
+            "content_kind": "article",
+            "article_kind": snapshot.get("kind") or "article",
+            "heading_source": snapshot.get("heading_source") or "none",
+            "site": snapshot.get("account") or snapshot.get("site") or "网页文章",
+        }
 
     source = GPTSource(
         segment=segments,
@@ -195,6 +210,7 @@ def generate(db: Session, item_id: str, *, style: str = "",
         link=False,
         style=style or None,
         _format=["summary"],
+        **article_switches,
     )
     try:
         gpt = GPTFactory().from_config(config)

@@ -1,4 +1,12 @@
-from app.gpt.prompt import BASE_PROMPT
+from app.gpt.prompt import (
+    ARTICLE_BASE_PROMPT,
+    ARTICLE_DEFAULT_LENGTH_RULE,
+    ARTICLE_IMAGE_ONLY_RULE,
+    ARTICLE_KIND_LABELS,
+    ARTICLE_LENGTH_RULES,
+    ARTICLE_STRUCTURE_RULES,
+    BASE_PROMPT,
+)
 
 note_formats = [
     {'label': '目录', 'value': 'toc'},
@@ -20,8 +28,50 @@ note_styles = [
 ]
 
 
+#: 文章笔记只认这两种附加格式：跳转与截图都依赖时间轴，对文章无意义。
+ARTICLE_FORMATS = {"toc", "summary"}
+
+
+def generate_article_prompt(title, segment_text, *, site="", kind="article",
+                            heading_source="none", style=None, _format=None, extras=None):
+    """文章模板：没有时间轴、不重复元信息、长度由 style 决定。"""
+    structure_rule = ARTICLE_STRUCTURE_RULES.get(heading_source, ARTICLE_STRUCTURE_RULES["none"])
+    if kind == "image_only":
+        structure_rule = f"{structure_rule}\n{ARTICLE_IMAGE_ONLY_RULE}"
+    length_rule = ARTICLE_LENGTH_RULES.get(style or "", ARTICLE_DEFAULT_LENGTH_RULE)
+
+    prompt = ARTICLE_BASE_PROMPT.format(
+        article_title=title,
+        site=site or "网页文章",
+        kind_label=ARTICLE_KIND_LABELS.get(kind, ARTICLE_KIND_LABELS["article"]),
+        segment_text=segment_text,
+        structure_rule=structure_rule,
+        length_rule=length_rule,
+    )
+    for note_format in _format or []:
+        if note_format in ARTICLE_FORMATS:
+            prompt += "\n" + get_format_function(note_format)
+    if extras:
+        prompt += f"\n{extras}"
+    return prompt
+
+
 # 生成 BASE_PROMPT 函数
-def generate_base_prompt(title, segment_text, tags, _format=None, style=None, extras=None):
+def generate_base_prompt(title, segment_text, tags, _format=None, style=None, extras=None,
+                         content_kind="video", article_kind="article",
+                         heading_source="none", site=""):
+    if content_kind == "article":
+        return generate_article_prompt(
+            title,
+            segment_text,
+            site=site,
+            kind=article_kind,
+            heading_source=heading_source,
+            style=style,
+            _format=_format,
+            extras=extras,
+        )
+
     # 生成 Base Prompt 开头部分
     prompt = BASE_PROMPT.format(
         video_title=title,

@@ -19,6 +19,8 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.db.engine import SessionLocal  # noqa: E402
 from app.db.models.library import Job  # noqa: E402
+from app.gpt import prompt_builder  # noqa: E402
+from app.gpt.prompt import ARTICLE_BASE_PROMPT  # noqa: E402
 from app.services import article_service, ingestion_service, job_service, wechat_article  # noqa: E402
 from app.services.wechat_article import WechatError  # noqa: E402
 
@@ -306,3 +308,187 @@ def test_non_wechat_pages_still_use_the_generic_extractor():
     extracted, extra, threshold = job_service._extract_article_by_source(html, "https://example.com/post")
     assert extra is None and threshold is None
     assert extracted.blocks
+
+
+# --------------------------------------------------------------------------
+# note prompt: article branch is isolated from the video branch
+# --------------------------------------------------------------------------
+
+#: Hashes of ``generate_base_prompt`` output taken from the code before the
+#: article branch existed. Any change here means the video prompt moved.
+VIDEO_PROMPT_GOLDEN = {
+    ("detailed", ("link", "screenshot", "summary")): "c3b70f5d64c379cb6e178d27c25f7c26dd2200ac747c4459cc242a313604548a",
+    ("minimal", ("summary",)): "34a2d6aa651445bf5f25b4443c2b8c4687c203c4c110642e0e893a41aabd578b",
+    (None, None): "f995dc9de430d7c501f91d20823f446acdbdcf913691d91d4c50dfbbf29f4436",
+    ("tutorial", ("toc",)): "fcbe12be6b2f2b6bd860672e76cc229c2466cce8e6c52e9b48f7436e50f55280",
+}
+
+
+@pytest.mark.parametrize("style, formats", list(VIDEO_PROMPT_GOLDEN))
+def test_video_prompt_is_byte_identical(style, formats):
+    import hashlib
+
+    prompt = prompt_builder.generate_base_prompt(
+        title={"detailed": "示例视频", "minimal": "极简", "tutorial": "教程"}.get(style, "无格式"),
+        segment_text={
+            "detailed": "00:00:00 - 开场\n00:01:30 - 正文",
+            "minimal": "00:00:00 - 一句话",
+            "tutorial": "00:00:10 - 步骤一",
+        }.get(style, "00:00:05 - 内容"),
+        tags={"detailed": "AI,测试", "minimal": "", "tutorial": "a,b"}.get(style, "tag"),
+        _format=list(formats) if formats else None,
+        style=style,
+        extras="额外要求X" if style == "tutorial" else None,
+    )
+    assert hashlib.sha256(prompt.encode()).hexdigest() == VIDEO_PROMPT_GOLDEN[(style, formats)]
+
+
+def test_article_prompt_forbids_the_timeline():
+    prompt = prompt_builder.generate_base_prompt(
+        title="一篇公众号长文",
+        segment_text="第一段正文\n第二段正文",
+        tags="",
+        _format=["link", "screenshot", "summary"],
+        style="detailed",
+        content_kind="article",
+        article_kind="article",
+        heading_source="semantic",
+        site="机器之心",
+    )
+    assert "视频" not in prompt
+    assert "禁止任何" in prompt and "[mm:ss]" in prompt
+    # Format switches that need a timeline must not leak into the article prompt.
+    assert "*Content-[mm:ss]" not in prompt.split("禁止")[0]
+    assert "原片截图" not in prompt
+
+
+@pytest.mark.parametrize(
+    "heading_source, expected",
+    [
+        ("semantic", "沿用原文的标题"),
+        ("heuristic", "重新归并"),
+        ("none", "自己归纳 3-8 个"),
+    ],
+)
+def test_article_prompt_structure_follows_heading_confidence(heading_source, expected):
+    prompt = prompt_builder.generate_base_prompt(
+        title="文章", segment_text="正文", tags="", _format=["summary"],
+        content_kind="article", heading_source=heading_source,
+    )
+    assert expected in prompt
+
+
+def test_article_prompt_length_follows_style_not_a_hardcoded_ratio():
+    detailed = prompt_builder.generate_base_prompt(
+        title="文章", segment_text="正文", tags="", content_kind="article", style="detailed"
+    )
+    minimal = prompt_builder.generate_base_prompt(
+        title="文章", segment_text="正文", tags="", content_kind="article", style="minimal"
+    )
+    assert "不设上限" in detailed
+    assert "四分之一" in minimal
+    assert "60%" not in detailed and "60%" not in minimal
+
+
+def test_article_template_has_no_video_vocabulary():
+    assert "视频分段" not in ARTICLE_BASE_PROMPT
+    assert "视频标题" not in ARTICLE_BASE_PROMPT
+
+
+def test_article_segments_are_rendered_without_fake_timestamps():
+    from app.gpt.universal_gpt import UniversalGPT
+    from app.models.transcriber_model import TranscriptSegment
+
+    gpt = UniversalGPT(client=None, model="test")
+    segments = [TranscriptSegment(start=0, end=1, text="第一段"), TranscriptSegment(start=1, end=2, text="第二段")]
+
+    assert gpt._build_segment_text(segments, with_time=False) == "第一段\n第二段"
+    # The video path keeps its timeline prefix.
+    assert gpt._build_segment_text(segments).startswith("00:00 - 第一段")
+
+
+# --------------------------------------------------------------------------
+# note generation wiring
+# --------------------------------------------------------------------------
+
+def _seed_provider() -> None:
+    from app.db.models.models import Model
+    from app.db.models.providers import Provider
+
+    with SessionLocal() as db:
+        db.query(Model).delete()
+        db.query(Provider).delete()
+        db.add(Provider(id="p1", name="测试提供商", logo="", type="openai",
+                        api_key="sk-test", base_url="https://example.invalid/v1", enabled=1))
+        db.add(Model(provider_id=1, model_name="test-model"))
+        db.commit()
+
+
+def _record_note_source(monkeypatch) -> dict:
+    from app.services import note_service
+
+    captured: dict = {}
+
+    class Factory:
+        def from_config(self, _config):
+            outer = self
+
+            class Client:
+                class chat:  # noqa: N801 - mirrors the openai client shape
+                    class completions:  # noqa: N801
+                        @staticmethod
+                        def create(**_kwargs):
+                            raise AssertionError("not called")
+
+            class GPT:
+                def summarize(self, source):
+                    captured["source"] = source
+                    return "# 笔记\n\n- 要点"
+
+            return GPT()
+
+    monkeypatch.setattr(note_service, "GPTFactory", Factory)
+    return captured
+
+
+def test_article_note_uses_the_article_prompt_branch(client, monkeypatch):
+    url = "https://mp.weixin.qq.com/s/SuHla75ppkRi6uow-lnWFg"
+    item_id, outcome = _archive(client, monkeypatch, url, fixture("article_semantic"))
+    assert outcome["status"] == "ready"
+
+    _seed_provider()
+    captured = _record_note_source(monkeypatch)
+    job = client.post(f"/api/library/items/{item_id}/notes", json={}).json()["data"]["job"]
+    job_service.execute_job(job["id"])
+
+    source = captured["source"]
+    assert source.content_kind == "article", "文章笔记不能走视频话术"
+    assert source.heading_source == "semantic"
+    assert source.article_kind == "article"
+    assert source.site, "模型需要知道来源是公众号还是网页"
+
+
+def test_video_note_still_uses_the_video_branch(client, monkeypatch):
+    from app.services import note_service
+
+    item_id = client.post(
+        "/api/library/items", json={"url": "https://www.bilibili.com/video/BV1xx411c7mD"}
+    ).json()["data"]["item"]["id"]
+    from app.db.models.library import LibraryItem
+    from app.services import transcript_service
+
+    with SessionLocal() as db:
+        transcript_service.persist(db, item_id, {
+            "language": "zh", "source": "platform-subtitles", "timestamps_trusted": True,
+            "segments": [{"start": 0, "end": 5, "text": "开场"}], "full_text": "开场",
+        })
+        db.commit()
+        assert db.get(LibraryItem, item_id) is not None
+
+    _seed_provider()
+    captured = _record_note_source(monkeypatch)
+    job = client.post(f"/api/library/items/{item_id}/notes", json={}).json()["data"]["job"]
+    job_service.execute_job(job["id"])
+
+    assert captured["source"].content_kind == "video"
+    assert captured["source"].heading_source == "none"

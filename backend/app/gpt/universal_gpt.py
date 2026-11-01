@@ -8,7 +8,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.gpt.prompt import BASE_PROMPT, AI_SUM, SCREENSHOT, LINK, MERGE_PROMPT
+from app.gpt.prompt import ARTICLE_MERGE_PROMPT, BASE_PROMPT, AI_SUM, SCREENSHOT, LINK, MERGE_PROMPT
 from app.gpt.utils import fix_markdown
 from app.gpt.request_chunker import RequestChunker
 from app.models.transcriber_model import TranscriptSegment
@@ -33,7 +33,11 @@ class UniversalGPT(GPT):
     def _format_time(self, seconds: float) -> str:
         return str(timedelta(seconds=int(seconds)))[2:]
 
-    def _build_segment_text(self, segments: List[TranscriptSegment]) -> str:
+    def _build_segment_text(self, segments: List[TranscriptSegment], with_time: bool = True) -> str:
+        """Articles have no timeline; a leading 0:00:00 would be a lie that
+        leaks into the prompt, the note's wording and the citation style."""
+        if not with_time:
+            return "\n".join(seg.text.strip() for seg in segments)
         return "\n".join(
             f"{self._format_time(seg.start)} - {seg.text.strip()}"
             for seg in segments
@@ -44,13 +48,18 @@ class UniversalGPT(GPT):
 
     def create_messages(self, segments: List[TranscriptSegment], **kwargs):
 
+        content_kind = kwargs.get('content_kind') or "video"
         content_text = generate_base_prompt(
             title=kwargs.get('title'),
-            segment_text=self._build_segment_text(segments),
+            segment_text=self._build_segment_text(segments, with_time=content_kind != "article"),
             tags=kwargs.get('tags'),
             _format=kwargs.get('_format'),
             style=kwargs.get('style'),
             extras=kwargs.get('extras'),
+            content_kind=content_kind,
+            article_kind=kwargs.get('article_kind') or "article",
+            heading_source=kwargs.get('heading_source') or "none",
+            site=kwargs.get('site') or "",
         )
 
         video_img_urls = kwargs.get('video_img_urls', [])
@@ -87,8 +96,9 @@ class UniversalGPT(GPT):
         import json
         return len(json.dumps(messages, ensure_ascii=False).encode("utf-8"))
 
-    def _build_merge_messages(self, partials: list) -> list:
-        merge_text = MERGE_PROMPT + "\n\n" + "\n\n---\n\n".join(partials)
+    def _build_merge_messages(self, partials: list, content_kind: str = "video") -> list:
+        template = ARTICLE_MERGE_PROMPT if content_kind == "article" else MERGE_PROMPT
+        merge_text = template + "\n\n" + "\n\n---\n\n".join(partials)
         # 合并阶段没有图片，直接用 string content 兼容非多模态模型（issue #282）
         return [{
             "role": "user",
@@ -109,6 +119,7 @@ class UniversalGPT(GPT):
             "format": source._format,
             "style": source.style,
             "extras": source.extras,
+            "content_kind": getattr(source, "content_kind", "video"),
             "video_img_urls": source.video_img_urls or [],
             "segments": [
                 {
@@ -230,9 +241,10 @@ class UniversalGPT(GPT):
             raise last_exc
         raise RuntimeError("chat completion failed without exception")
 
-    def _merge_partials(self, partials: list, checkpoint_key: str | None, source_signature: str | None) -> str:
+    def _merge_partials(self, partials: list, checkpoint_key: str | None, source_signature: str | None,
+                        content_kind: str = "video") -> str:
         def build_messages(texts, *_args, **_kwargs):
-            return self._build_merge_messages(texts)
+            return self._build_merge_messages(texts, content_kind)
 
         merge_chunker = RequestChunker(
             lambda *_args, **_kwargs: [],
@@ -269,6 +281,10 @@ class UniversalGPT(GPT):
     def summarize(self, source: GPTSource) -> str:
         self.screenshot = source.screenshot
         self.link = source.link
+        content_kind = getattr(source, "content_kind", "video") or "video"
+        article_kind = getattr(source, "article_kind", "article") or "article"
+        heading_source = getattr(source, "heading_source", "none") or "none"
+        site = getattr(source, "site", "") or ""
         source.segment = self.ensure_segments_type(source.segment)
         checkpoint_key = source.checkpoint_key
         source_signature = self._build_source_signature(source) if checkpoint_key else None
@@ -286,7 +302,11 @@ class UniversalGPT(GPT):
                 tags=source.tags,
                 _format=source._format,
                 style=source.style,
-                extras=source.extras
+                extras=source.extras,
+                content_kind=content_kind,
+                article_kind=article_kind,
+                heading_source=heading_source,
+                site=site,
             )
         except ValueError:
             chunks = chunker.chunk(
@@ -296,7 +316,11 @@ class UniversalGPT(GPT):
                 tags=source.tags,
                 _format=source._format,
                 style=source.style,
-                extras=source.extras
+                extras=source.extras,
+                content_kind=content_kind,
+                article_kind=article_kind,
+                heading_source=heading_source,
+                site=site,
             )
 
         partials = []
@@ -316,7 +340,11 @@ class UniversalGPT(GPT):
                 video_img_urls=chunk.image_urls,
                 _format=source._format,
                 style=source.style,
-                extras=source.extras
+                extras=source.extras,
+                content_kind=content_kind,
+                article_kind=article_kind,
+                heading_source=heading_source,
+                site=site,
             )
             try:
                 response = self._chat_completion_create(messages)
@@ -333,7 +361,7 @@ class UniversalGPT(GPT):
             if checkpoint_key:
                 self._clear_checkpoint(checkpoint_key)
             return partials[0]
-        merged = self._merge_partials(partials, checkpoint_key, source_signature)
+        merged = self._merge_partials(partials, checkpoint_key, source_signature, content_kind)
         if checkpoint_key:
             self._clear_checkpoint(checkpoint_key)
         return merged
