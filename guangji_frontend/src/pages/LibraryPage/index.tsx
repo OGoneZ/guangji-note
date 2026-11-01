@@ -226,7 +226,7 @@ export default function LibraryPage() {
     { value: '__all__', label: '所有来源' },
     ...(facets?.platforms ?? []).map(entry => ({
       value: entry.platform,
-      label: `${entry.platform === 'web' ? '网页' : entry.platform}（${entry.count}）`,
+      label: `${entry.platform === 'web' ? '网页' : entry.platform === 'wechat' ? '公众号' : entry.platform}（${entry.count}）`,
     })),
   ]
   const sortOptions = [

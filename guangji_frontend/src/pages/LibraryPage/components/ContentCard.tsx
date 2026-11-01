@@ -24,6 +24,7 @@ const PLATFORM_LABEL: Record<string, string> = {
   youtube: 'YouTube',
   douyin: '抖音',
   kuaishou: '快手',
+  wechat: '公众号',
   web: '网页',
 }
 

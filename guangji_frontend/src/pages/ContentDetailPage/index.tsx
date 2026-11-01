@@ -46,6 +46,16 @@ const ARCHIVE_HINT: Record<string, string> = {
   missing: '记录显示已归档，但本地文件当前不可访问。',
 }
 
+// 平台的展示名集中在这里：公众号不是 "WECHAT"，用户认的是「微信公众号」。
+const PLATFORM_LABEL: Record<string, string> = {
+  bilibili: 'Bilibili',
+  youtube: 'YouTube',
+  douyin: '抖音',
+  kuaishou: '快手',
+  wechat: '微信公众号',
+  web: '网页',
+}
+
 // 页面状态比「归档失败」精确得多：微信的失败页也是 HTTP 200，
 // 只有把这些状态显示出来，用户才知道该重试还是该放弃。
 const SOURCE_STATUS_HINT: Record<string, string> = {
@@ -382,8 +392,8 @@ export default function ContentDetailPage() {
                     {item.kind === 'link'
                       ? '这条收藏只保存了链接，没有可自动抓取的正文。你仍然可以保留它，稍后自己阅读。'
                       : item.archive_status === 'failed'
-                        ? SOURCE_STATUS_HINT[item.source_status] ??
-                          '可能是原页面需要登录、已下架，或是动态页面。收藏和笔记都还在，可以稍后重试。'
+                        ? (SOURCE_STATUS_HINT[item.source_status] ??
+                          '可能是原页面需要登录、已下架，或是动态页面。收藏和笔记都还在，可以稍后重试。')
                         : '正文快照尚未生成。原链接失效后，这篇文章将无法再读到内容。'}
                   </p>
                   <div className="mt-5 flex flex-wrap justify-center gap-2">
@@ -424,7 +434,7 @@ export default function ContentDetailPage() {
                   <span
                     className={`${item.kind === 'video' ? 'hidden' : 'mt-6 block'} text-accent text-[11px] font-semibold tracking-[2px]`}
                   >
-                    {item.platform === 'web' ? '网页' : item.platform.toUpperCase()} ·{' '}
+                    {PLATFORM_LABEL[item.platform] ?? item.platform} ·{' '}
                     {item.kind === 'video'
                       ? '视频收藏'
                       : item.kind === 'article'
@@ -438,7 +448,7 @@ export default function ContentDetailPage() {
                   </h1>
                   <div className="text-muted mt-2 flex flex-wrap items-center gap-3 text-[12px]">
                     {item.kind === 'video' && (
-                      <span className="text-accent">{item.platform.toUpperCase()}</span>
+                      <span className="text-accent">{PLATFORM_LABEL[item.platform] ?? item.platform}</span>
                     )}
                     <span>{item.author || '未知作者'}</span>
                     <span>收藏于 {item.created_at.slice(0, 10)}</span>
