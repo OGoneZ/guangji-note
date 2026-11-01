@@ -9,7 +9,7 @@ lerna-debug.log*
 .DS_Store
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
-BiliNote/pnpm-lock.yaml
+guangji/pnpm-lock.yaml
 # Runtime data
 pids
 *.pid
@@ -62,7 +62,7 @@ web_modules/
 .rts2_cache_cjs/
 .rts2_cache_es/
 .rts2_cache_umd/
-.BiliNote-dev/*
+.guangji-dev/*
 # Optional REPL history
 .node_repl_history
 
@@ -316,14 +316,36 @@ cython_debug/
 /backend/note_results
 /backend/models
 /backend/.idea/*
-/backend/bili_note.db
+/backend/guangji.db
 /backend/uploads/*
 /backend/.idea/*
 /backend/config/*
 /backend/vector_db/
-/BiliNote_frontend/.idea/*
-/BiliNote_frontend/src-tauri/bin/
+/archive/
+/guangji_frontend/.idea/*
+/guangji_frontend/src-tauri/bin/
 
 # FFmpeg 构建文件（不应该提交到仓库）
 ffmpeg*/
 ffmpg*/
+
+# Runtime artifacts (local library / per-task results)
+/config/
+note_results/
+
+# --- 本地运行时数据与构建产物（切勿提交） ---
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.vite/
+**/.vite/
+**/src-tauri/target/
+**/dist/
+guangji_extension/extension/dist/
+
+# macOS AppleDouble / 编辑器临时文件
+.!*
+**/.!*
+.DS_Store
+*~

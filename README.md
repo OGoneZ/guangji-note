@@ -1,71 +1,42 @@
 <div style="display: flex; justify-content: center; align-items: center; gap: 10px;
 ">
     <p align="center">
-  <img src="./doc/icon.svg" alt="BiliNote Banner" width="50" height="50"  />
+  <img src="./doc/icon.svg" alt="广记 Banner" width="50" height="50"  />
 </p>
-<h1 align="center" > BiliNote v2.4.4</h1>
+<h1 align="center" > 广记 v2.4.5</h1>
 </div>
 
-<p align="center"><i>AI 视频笔记生成工具 让 AI 为你的视频做笔记</i></p>
+<p align="center"><i>把看过的、听过的、读过的内容，广而记之</i></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/license-MIT-blue.svg" />
   <img src="https://img.shields.io/badge/frontend-react%2019-blue" />
   <img src="https://img.shields.io/badge/backend-fastapi-green" />
   <img src="https://img.shields.io/badge/GPT-openai%20%7C%20deepseek%20%7C%20qwen-ff69b4" />
-  <img src="https://img.shields.io/badge/docker-ghcr.io-blue" />
   <img src="https://img.shields.io/badge/status-active-success" />
-  <img src="https://img.shields.io/github/stars/jefferyhcool/BiliNote?style=social" />
+  <img src="https://img.shields.io/github/stars/OGoneZ/guangji-note?style=social" />
 </p>
-
-<p align="center">
-  <a href="https://www.bilinote.app/"><b>🚀 BiliNote Pro · 在线版</b></a>
-</p>
-
-<p align="center">
-  <b>不想折腾部署？</b>访问 <a href="https://www.bilinote.app/"><b>www.bilinote.app</b></a> 即开即用 —— 免安装、免配置环境、免下模型，注册即可把视频转成笔记。
-  <br/>
-  本地部署遇到的依赖、代理、模型下载这些坑，云端版统统不用管。
-</p>
-
-<p align="center">
-  <a href="https://www.bilinote.app/">
-    <img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%BD%93%E9%AA%8C-BiliNote%20Pro-ff5c5c?style=for-the-badge" alt="立即体验 BiliNote Pro" />
-  </a>
-</p>
-
-
 
 ## ✨ 项目简介
 
-BiliNote 是一个开源的 AI 视频笔记助手，支持通过哔哩哔哩、YouTube、抖音等视频链接，自动提取内容并生成结构清晰、重点明确的 Markdown 格式笔记。支持插入截图、原片跳转、AI 问答等功能。
+**广记** 是一个开源的 AI 内容笔记工具：把视频、文章等来源的内容自动转成结构清晰、有据可查的 Markdown 笔记，支持时间戳溯源、原片跳转、截图、思维导图与基于笔记的 AI 问答。
 
-> 💡 **想直接用、不想本地部署？** —— [BiliNote Pro 在线版 www.bilinote.app](https://www.bilinote.app/) 已上线，云端托管、开箱即用，省去依赖安装 / 代理配置 / 模型下载的全部麻烦。
+目前已经接入的来源：**Bilibili、YouTube、抖音、快手、本地视频文件**。
+正在扩展的方向：**微信公众号文章、推文、博客/RSS** —— 目标是任何你愿意花时间看的内容，都能变成可检索、可回看的笔记。
 
-## 🌐 在线使用（推荐）
+### 名字由来
 
-直接访问 **[www.bilinote.app](https://www.bilinote.app/)** 即可使用 BiliNote Pro 在线版，无需本地部署。
+> 「江河之水，非一源之水也；千镒之裘，非一狐之白也。」—— 《墨子·亲士》
+>
+> 宋太平兴国二年，太宗诏李昉等编《太平广记》五百卷，按类纂辑先秦汉唐各类著述，人称"小说家渊海"。
 
-## 💼 企业AI落地咨询服务
+一部书如此，一个人的笔记亦如此：来源越多，取舍越要清楚。**广记**取自《太平广记》，想做的就是"广泛收集、按类整理、随时可查"。
 
-帮助团队将开源能力转化为商业价值。免费15分钟诊断 → 加微信 JefferyHJW
-
-## 📝 使用文档
-详细文档可以查看[这里](https://docs.bilinote.app/)
 ## 📦 桌面版下载
-本项目提供了 Windows 和 macOS 桌面客户端，可在 [Releases](https://github.com/JefferyHcool/BiliNote/releases) 页面下载最新版本。
+
+本项目提供了 Windows 和 macOS 桌面客户端，可在 [Releases](https://github.com/OGoneZ/guangji-note/releases) 页面下载最新版本。
 
 > Windows 用户请注意：一定要在没有中文路径的环境下运行。
-
-## 💎 BiliNote AI笔记系统一对一搭建服务
-
-提供 **BiliNote AI笔记系统一对一搭建服务**：专人一对一远程协助，从环境部署、模型配置到上手使用全程陪跑，帮你快速跑通整套系统。扫码添加微信，备注「搭建服务」即可咨询：
-
-<table align="center">
-  <tr>
-    <td align="center"><img src="./doc/remote-install-wechat.png" alt="BiliNote AI笔记系统一对一搭建服务" width="220" /><br/>BiliNote AI笔记系统一对一搭建服务</td>
-  </tr>
-</table>
 
 ## 🔧 功能特性
 
@@ -173,15 +144,15 @@ BiliNote 是一个开源的 AI 视频笔记助手，支持通过哔哩哔哩、Y
 确保已安装 Docker，直接拉取预构建镜像运行：
 
 ```bash
-docker pull ghcr.io/jefferyhcool/bilinote:latest
+docker pull ghcr.io/ogonez/guangji-note:latest
 
 docker run -d -p 80:80 \
-  -v bilinote-data:/app/backend/data \
-  -v bilinote-config:/app/backend/config \
-  -v bilinote-static:/app/backend/static \
-  -v bilinote-models:/app/backend/models \
-  --name bilinote \
-  ghcr.io/jefferyhcool/bilinote:latest
+  -v guangji-data:/app/backend/data \
+  -v guangji-config:/app/backend/config \
+  -v guangji-static:/app/backend/static \
+  -v guangji-models:/app/backend/models \
+  --name guangji \
+  ghcr.io/ogonez/guangji-note:latest
 ```
 
 上面四个卷分别持久化：`data`（SQLite 数据库 + 生成的笔记）、`config`（LLM 供应商配置 / Cookie / 转写设置）、`static`（笔记引用的视频截图）、`models`（Whisper 模型缓存，可选，避免每次重新下载）。这样 `docker pull` 升级新镜像、删旧容器重建后，配置和历史都不会丢。
@@ -208,7 +179,7 @@ docker-compose -f docker-compose.gpu.yml up --build -d
 
 `docker-compose build` 拉 `python:3.11-slim` / `node:20-alpine` / `nginx:1.25-alpine` 时连 `auth.docker.io` 超时。三种解法，按推荐顺序：
 
-- **方法 A：直接用预构建镜像（最省事）**——不要本地 build，跳到上面的 `docker pull ghcr.io/jefferyhcool/bilinote:latest` 路径，ghcr.io 在国内通常比 docker.io 顺。
+- **方法 A：直接用预构建镜像（最省事）**——不要本地 build，跳到上面的 `docker pull ghcr.io/ogonez/guangji-note:latest` 路径，ghcr.io 在国内通常比 docker.io 顺。
 - **方法 B：配置 Docker daemon 镜像加速器**——编辑 `~/.docker/daemon.json`（Linux 在 `/etc/docker/daemon.json`），加：
   ```json
   {
@@ -229,7 +200,7 @@ docker-compose -f docker-compose.gpu.yml up --build -d
 
 先看后端日志：
 ```bash
-docker logs -f bilinote-backend
+docker logs -f guangji-backend
 ```
 后端启动会按顺序打印 `[startup 1/5] ... [startup 5/5] 启动完成`。若日志卡在某一步或出现 `[startup FAILED]`，就是那一步的问题，常见：
 - **卡在 `[startup 3/5]`**：转写器配置读不到。检查 `.env` 里 `TRANSCRIBER_TYPE` 是否写错，`mlx-whisper` 只能在 Apple Silicon 用，Linux/Docker 请用 `fast-whisper` 或 `groq`。
@@ -246,12 +217,12 @@ docker logs -f bilinote-backend
 **3. 数据存在哪？删容器会丢吗？**
 
 `docker-compose` 用的是 `./backend:/app` 绑挂，下面这些文件都在宿主机的 `./backend/` 目录里、删容器不会丢：
-- `./backend/bili_note.db` —— SQLite 库（含 LLM 供应商配置、笔记历史）
+- `./backend/guangji.db` —— SQLite 库（含 LLM 供应商配置、笔记历史）
 - `./backend/config/transcriber.json` —— 转写器运行时配置
 - `./backend/static/screenshots/` —— 视频截图
 - `./backend/uploads/` —— 上传的本地视频
 
-要彻底重置就 `docker-compose down && rm backend/bili_note.db backend/config/transcriber.json`。
+要彻底重置就 `docker-compose down && rm backend/guangji.db backend/config/transcriber.json`。
 
 **4. 前端打开是空白页 / 报 502**
 
@@ -266,8 +237,8 @@ docker logs -f bilinote-backend
 #### 1. 克隆仓库
 
 ```bash
-git clone https://github.com/JefferyHcool/BiliNote.git
-cd BiliNote
+git clone https://github.com/OGoneZ/guangji-note.git
+cd 广记
 mv .env.example .env
 ```
 
@@ -282,7 +253,7 @@ python main.py
 #### 3. 启动前端（Vite + React）
 
 ```bash
-cd BillNote_frontend
+cd guangji_frontend
 pnpm install
 pnpm dev
 ```
@@ -336,11 +307,11 @@ docker-compose -f docker-compose.gpu.yml up --build -d   # 用 GPU 栈重建
 **3. 启用并确认**
 
 - 「设置 → 音频转写配置」转写引擎选 **Faster Whisper（本地）**，GPU 下可放心选大模型（如 `large-v3`）。
-- 确认真的走了 GPU：`docker logs bilinote-backend | grep -i cuda` 看到 `CUDA 可用，使用 GPU`；或转写时宿主机 `nvidia-smi` 能看到 python 进程占显存。
+- 确认真的走了 GPU：`docker logs guangji-backend | grep -i cuda` 看到 `CUDA 可用，使用 GPU`；或转写时宿主机 `nvidia-smi` 能看到 python 进程占显存。
 
 **国内镜像**：GPU compose 支持 `BASE_REGISTRY` / `APT_MIRROR` / `PIP_INDEX` 这几个 build-arg（注意 `BASE_REGISTRY` 选的源必须支持 `nvidia/cuda` 命名空间，否则拉不到 CUDA 基础镜像）。
 
-**起来了但没走 GPU？** 依次排查：① 宿主机 `nvidia-smi` 是否正常 → ② NVIDIA Container Toolkit 是否装好（上面 `--gpus all` 测试是否通过）→ ③ `docker logs bilinote-backend` 是否有 CUDA / cuDNN 报错（驱动 CUDA 版本需 ≥ 12.4）。
+**起来了但没走 GPU？** 依次排查：① 宿主机 `nvidia-smi` 是否正常 → ② NVIDIA Container Toolkit 是否装好（上面 `--gpus all` 测试是否通过）→ ③ `docker logs guangji-backend` 是否有 CUDA / cuDNN 报错（驱动 CUDA 版本需 ≥ 12.4）。
 
 `fast-whisper` 本身的 GPU 依赖说明可参考：[faster-whisper 项目](https://github.com/SYSTRAN/faster-whisper#requirements)
 
@@ -350,16 +321,16 @@ docker-compose -f docker-compose.gpu.yml up --build -d   # 用 GPU 栈重建
 
 ```bash
 # 拉取最新镜像
-docker pull ghcr.io/jefferyhcool/bilinote:latest
+docker pull ghcr.io/ogonez/guangji-note:latest
 
 # 运行容器
 docker run -d -p 80:80 \
-  -v bilinote-data:/app/backend/data \
-  -v bilinote-config:/app/backend/config \
-  -v bilinote-static:/app/backend/static \
-  -v bilinote-models:/app/backend/models \
-  --name bilinote \
-  ghcr.io/jefferyhcool/bilinote:latest
+  -v guangji-data:/app/backend/data \
+  -v guangji-config:/app/backend/config \
+  -v guangji-static:/app/backend/static \
+  -v guangji-models:/app/backend/models \
+  --name guangji \
+  ghcr.io/ogonez/guangji-note:latest
 ```
 
 上面四个卷分别持久化：`data`（SQLite 数据库 + 生成的笔记）、`config`（LLM 供应商配置 / Cookie / 转写设置）、`static`（笔记引用的视频截图）、`models`（Whisper 模型缓存，可选，避免每次重新下载）。这样 `docker pull` 升级新镜像、删旧容器重建后，配置和历史都不会丢。
@@ -388,35 +359,10 @@ docker-compose -f docker-compose.gpu.yml up --build -d
 - [x] 基于 RAG 的笔记内容 AI 问答
 - [ ] 笔记导出为 PDF / Word / Notion
 
-### Contact and Join-联系和加入社区
+### 联系与贡献
 
-扫描下方公众号二维码，关注后回复 **「交流群」** 即可获取最新的微信交流群二维码（群码会自动更新，避免过期失效）：
+这是一个基于 [BiliNote](https://github.com/JefferyHcool/BiliNote) 的分支项目，正在向「多来源内容笔记」方向演进。
 
-<table align="center">
-  <tr>
-    <td align="center"><img src="./doc/wechat-gzh.png" alt="BiliNote 公众号" width="200" /><br/>BiliNote 公众号</td>
-  </tr>
-</table>
-
-
-
-## 🔎代码参考
-- 本项目中的 `抖音下载功能` 部分代码参考引用自：[Evil0ctal/Douyin_TikTok_Download_API](https://github.com/Evil0ctal/Douyin_TikTok_Download_API)
-
-## 📜 License
-
-MIT License
-
----
-
-💬 你的支持与反馈是我持续优化的动力！欢迎 PR、提 issue、Star ⭐️
-## Buy Me a Coffee / 捐赠
-如果你觉得项目对你有帮助，考虑支持我一下吧
-<div style='display:inline;'>
-    <img width='30%' src='https://common-1304618721.cos.ap-chengdu.myqcloud.com/8986c9eb29c356a0cfa3d470c23d3b6.jpg'/>
-    <img width='30%' src='https://common-1304618721.cos.ap-chengdu.myqcloud.com/2a049ea298b206bcd0d8b8da3219d6b.jpg'/>
-</div>
-
-## ⭐ Star History
-
-[![Star History Chart](https://api.star-history.com/svg?repos=JefferyHcool/BiliNote&type=Date)](https://www.star-history.com/#JefferyHcool/BiliNote&Date)
+- 发现问题或有想法：欢迎提 [Issue](https://github.com/OGoneZ/guangji-note/issues)
+- 想一起改：请先读 [CONTRIBUTING.md](./CONTRIBUTING.md)
+- 上游的作者与社区在此致谢：[JefferyHcool/BiliNote](https://github.com/JefferyHcool/BiliNote)
