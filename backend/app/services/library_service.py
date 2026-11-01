@@ -698,14 +698,21 @@ def list_annotations(db: Session, item_id: str) -> list[dict]:
     rows = db.execute(
         select(Annotation).where(Annotation.item_id == item_id).order_by(Annotation.created_at)
     ).scalars()
-    return [
-        {"id": row.id, "kind": row.kind, "block_id": row.block_id, "quote": row.quote,
-         "note": row.note, "created_at": iso(row.created_at)}
-        for row in rows
-    ]
+    return [_annotation_dto(row) for row in rows]
 
 
-def add_annotation(db: Session, item_id: str, *, block_id: str, quote: str = "", note: str = "") -> dict:
+def add_annotation(
+    db: Session,
+    item_id: str,
+    *,
+    block_id: str,
+    quote: str = "",
+    note: str = "",
+    char_start: int = 0,
+    char_end: int = 0,
+    context_before: str = "",
+    context_after: str = "",
+) -> dict:
     get_item(db, item_id)
     block_id = (block_id or "").strip()[:32]
     if not block_id:
@@ -716,16 +723,37 @@ def add_annotation(db: Session, item_id: str, *, block_id: str, quote: str = "",
     if existing is not None:
         existing.quote = (quote or existing.quote)[:2000]
         existing.note = (note or existing.note)[:2000]
+        existing.char_start = int(char_start or existing.char_start or 0)
+        existing.char_end = int(char_end or existing.char_end or 0)
+        existing.context_before = (context_before or existing.context_before or "")[:400]
+        existing.context_after = (context_after or existing.context_after or "")[:400]
         db.flush()
-        return {"id": existing.id, "block_id": existing.block_id, "quote": existing.quote,
-                "note": existing.note, "created_at": iso(existing.created_at)}
+        return _annotation_dto(existing)
 
-    row = Annotation(item_id=item_id, kind="block", block_id=block_id,
-                     quote=(quote or "")[:2000], note=(note or "")[:2000])
+    row = Annotation(
+        item_id=item_id, kind="block", block_id=block_id,
+        quote=(quote or "")[:2000], note=(note or "")[:2000],
+        char_start=int(char_start or 0), char_end=int(char_end or 0),
+        context_before=(context_before or "")[:400], context_after=(context_after or "")[:400],
+    )
     db.add(row)
     db.flush()
-    return {"id": row.id, "block_id": row.block_id, "quote": row.quote,
-            "note": row.note, "created_at": iso(row.created_at)}
+    return _annotation_dto(row)
+
+
+def _annotation_dto(row: Annotation) -> dict:
+    return {
+        "id": row.id,
+        "kind": row.kind,
+        "block_id": row.block_id,
+        "quote": row.quote,
+        "note": row.note,
+        "char_start": row.char_start,
+        "char_end": row.char_end,
+        "context_before": row.context_before,
+        "context_after": row.context_after,
+        "created_at": iso(row.created_at),
+    }
 
 
 def delete_annotation(db: Session, item_id: str, annotation_id: str) -> None:
@@ -794,6 +822,9 @@ DEFAULT_PREFERENCES = {
     "archive_on_collect": True,
     "note_on_collect": False,
     "note_style": "",
+    # Which model notes use by default; empty means "first configured provider".
+    "note_provider_id": "",
+    "note_model_name": "",
 }
 
 
@@ -816,7 +847,7 @@ def write_preferences(db: Session, patch: dict) -> dict:
         if key in ("archive_on_collect", "note_on_collect"):
             current[key] = bool(value)
         else:
-            current[key] = str(value)[:120]
+            current[key] = str(value or "")[:120]
     row = db.get(LibrarySetting, "preferences")
     if row is None:
         row = LibrarySetting(key="preferences")

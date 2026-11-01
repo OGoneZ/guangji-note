@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Maximize2, Minimize2, Play } from 'lucide-react'
 import type { ContentItemDetail } from '@/types/library'
 import { saveProgress } from '@/services/library'
+import { apiUrl } from '@/lib/apiUrl'
 
 export interface LibraryAsset {
   id: string
@@ -123,8 +124,8 @@ export default function VideoWorkspace({ item, assets, focus, onToggleFocus, onR
       <div className="overflow-hidden rounded-[var(--radius-card)] bg-black">
         <video
           ref={videoRef}
-          src={video.url}
-          poster={poster?.url}
+          src={apiUrl(video.url)}
+          poster={poster ? apiUrl(poster.url) : undefined}
           controls
           preload="metadata"
           playsInline
@@ -140,7 +141,7 @@ export default function VideoWorkspace({ item, assets, focus, onToggleFocus, onR
           {subtitle && (
             <track
               kind="subtitles"
-              src={subtitle.url}
+              src={apiUrl(subtitle.url)}
               srcLang="zh"
               label="字幕"
               default

@@ -157,14 +157,17 @@ export async function getSysHealth(): Promise<{ ok: boolean, msg?: string }> {
  * 旧接口 /api/generate_note 与 /api/task_status 已随工作区一起下线，扩展现在
  * 只负责「收藏 + 可选归档/笔记」，进度通过任务列表查询。
  */
-export async function generateNote(payload: GenerateRequest): Promise<{ task_id: string }> {
+export async function generateNote(
+  payload: GenerateRequest & { note?: boolean },
+): Promise<{ task_id: string }> {
   const body = {
     url: payload.video_url,
     title: '',
     collection_ids: [],
     tags: [],
     archive: true,
-    note: true,
+    // 只有用户在设置里选好模型时才顺带排队笔记；收藏本身不依赖 AI。
+    note: Boolean(payload.note),
     style: payload.style || '',
   }
   const res = await request<{ item: { id: string }, created: boolean, jobs: unknown[] }>(

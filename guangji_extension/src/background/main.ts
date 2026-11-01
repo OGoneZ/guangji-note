@@ -2,7 +2,6 @@ import { onMessage } from 'webext-bridge/background'
 import type { Settings, TaskRecord } from '~/logic/types'
 import { DEFAULT_SETTINGS, MAX_TASKS, SETTINGS_KEY, TASKS_KEY } from '~/logic/constants'
 import { detectPlatform } from '~/logic/platform'
-import { fetchBilibiliSubtitle } from '~/logic/bilibili-subtitle'
 import { normalizeVideoTitle } from '~/logic/task-display'
 
 // only on dev mode
@@ -64,54 +63,42 @@ async function startTask(url: string, title?: string): Promise<{ ok: boolean, ta
     return { ok: false, error: '当前链接不是支持的视频平台' }
 
   const settings = await readSettings()
-  if (!settings.providerId || !settings.modelName)
-    return { ok: false, error: '请先在设置页选择供应商与模型' }
-
   const backend = settings.backendUrl.replace(/\/$/, '')
 
-  // B 站：先在浏览器里抓字幕（带本地登录态 cookie），随提交带过去
-  const prefetched = platform === 'bilibili' ? await fetchBilibiliSubtitle(url) : null
-
-  const formats = settings.formats || []
+  // 收藏不依赖 AI：只有用户已经选好模型时才顺带排队笔记。
+  const wantsNote = Boolean(settings.modelName && settings.providerId)
   try {
-    const res = await fetch(`${backend}/api/generate_note`, {
+    const res = await fetch(`${backend}/api/library/items`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        video_url: url,
-        platform,
-        quality: settings.quality,
-        provider_id: settings.providerId,
-        model_name: settings.modelName,
-        // backend 同时接受 format 数组与 screenshot/link 单独布尔；从 formats 派生保持单一真相源
-        format: [...formats],
-        screenshot: formats.includes('screenshot'),
-        link: formats.includes('link'),
-        style: settings.style || undefined,
-        extras: settings.extras || undefined,
-        video_understanding: settings.video_understanding || undefined,
-        video_interval: settings.video_understanding ? settings.video_interval : undefined,
-        grid_size: settings.video_understanding ? settings.grid_size : undefined,
-        prefetched_transcript: prefetched ?? undefined,
+        url,
+        title: '',
+        collection_ids: [],
+        tags: [],
+        archive: true,
+        note: wantsNote,
+        style: settings.style || '',
       }),
     })
     if (!res.ok)
       return { ok: false, error: `HTTP ${res.status}` }
-    const body = await res.json() as { code: number, msg: string, data: { task_id: string } }
+    const body = await res.json() as { code: number, msg: string, data: { item: { id: string } } }
     if (body.code !== 0)
       return { ok: false, error: body.msg }
 
+    const itemId = body.data.item.id
     await upsertTask({
-      taskId: body.data.task_id,
+      taskId: itemId,
       videoUrl: url,
       platform,
       status: 'PENDING',
-      message: '已提交',
+      message: wantsNote ? '已收藏，正在归档与生成笔记' : '已收藏，正在归档',
       createdAt: Date.now(),
       updatedAt: Date.now(),
       title: displayTitle,
     })
-    return { ok: true, taskId: body.data.task_id }
+    return { ok: true, taskId: itemId }
   }
   catch (e) {
     return { ok: false, error: (e as Error).message }

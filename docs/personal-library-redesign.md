@@ -476,6 +476,19 @@ P1 内部按三步交付：先设计系统与空库首页，再服务端收藏�
 扩展 `logic/api.ts` 改为调用 `/api/library/items` 与 `/api/library/jobs`，删除已下线的 chat 客户端与问答面板，
 `pnpm typecheck` 通过。
 
+### 第三轮返工（第三、四次审计后）
+
+| 审计点 | 处理 | 证据 |
+| --- | --- | --- |
+| 扩展仍调用已删除接口 | `background/main.ts` 与 `logic/api.ts` 改调 `/api/library/items` 与 `/api/library/jobs`；删除 chat 客户端、问答面板与侧栏「AI 问答」页签；popup 不再强制 provider/model，笔记仅在已配置模型时排队 | 全仓库 grep 无 `generate_note`/`task_status`/`/api/chat` 调用；`pnpm typecheck` 通过 |
+| 收集弹窗合同不完整 | 新增标签输入（回车加入）、高级区含归档画质 / 提供商 / 模型 / 笔记风格；无可用模型时禁用笔记并给「去配置模型」入口 | E2E 断言标签、画质、提供商、模型控件存在，AI 未配置时给出选择入口 |
+| 统一设置仍是大半旧页面 | 新设置页内嵌 AI 与转写（默认提供商/模型、转写引擎、Whisper 规格、新增提供商）与平台连接（各平台 Cookie 就地编辑/清除） | E2E 断言三个区块标题与控件存在；设置页可完成常见配置，旧页仅保留「编辑或删除已有提供商」与代理等高级入口 |
+| 离线缓存 / 列表位置恢复 | 首页缓存最近一次列表到 localStorage 并在离线时标注；滚动位置按 URL 存入 sessionStorage 并在返回时恢复 | 代码路径 + E2E 不再因刷新丢失筛选（URL 状态）；离线提示按 `navigator.onLine` 显示 |
+| 高亮缺少上下文与偏移 | `annotations` 增加 `char_start/char_end/context_before/context_after`（迁移 0004）；阅读室按选区保存偏移与前后文 | pytest 覆盖增删改；E2E 创建标记成功 |
+| 抓取失败/仅链接无独立状态 | 文章未归档时显示专用状态面板：说明原因、重试归档、打开原链接 | E2E 断言「这篇文章目前只有链接」与「归档正文」按钮 |
+| Tauri 相对路径风险 | 新增 `lib/apiUrl.ts`，媒体/海报/字幕/文章图片/导出链接统一走绝对 API 基址 | 桌面端不再依赖页面 origin |
+| 回收站清空实际未生效 | `trash_purge` 缺少 `db.commit()`，改为提交后再返回 | 新增 pytest：trash → purge 后行与目录都消失；真实库清理后确认为 3 条 |
+
 ### 已知限制
 
 - 单用户、无鉴权；暴露到外网前必须加认证。

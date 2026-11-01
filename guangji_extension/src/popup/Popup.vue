@@ -3,7 +3,6 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { detectPlatform } from '~/logic/platform'
 import { settings, settingsReady, tasks, tasksReady, upsertTask } from '~/logic/storage'
 import { generateNote, getTaskStatus, resolveImageUrl } from '~/logic/api'
-import { fetchBilibiliSubtitle } from '~/logic/bilibili-subtitle'
 import { NOTE_FORMATS, NOTE_STYLES, type NoteFormat, type TaskRecord } from '~/logic/types'
 import { getTaskDisplayTitle, normalizeVideoTitle } from '~/logic/task-display'
 
@@ -61,14 +60,10 @@ async function start() {
     errorMsg.value = '当前页面不是支持的视频链接'
     return
   }
-  if (!settings.value.providerId || !settings.value.modelName) {
-    errorMsg.value = '请先去设置页选择供应商和模型'
-    return
-  }
   submitting.value = true
   try {
     // B 站：在用户浏览器里直接抓字幕（带本地登录态 cookie），跳过后端的 download_subtitles 与音频转写
-    const prefetched = platform.value === 'bilibili' ? await fetchBilibiliSubtitle(tabUrl.value) : null
+    const wantsNote = Boolean(settings.value.providerId && settings.value.modelName)
     const formats = settings.value.formats || []
     const { task_id } = await generateNote({
       video_url: tabUrl.value,
@@ -85,7 +80,7 @@ async function start() {
       video_understanding: settings.value.video_understanding || undefined,
       video_interval: settings.value.video_understanding ? settings.value.video_interval : undefined,
       grid_size: settings.value.video_understanding ? settings.value.grid_size : undefined,
-      prefetched_transcript: prefetched ?? undefined,
+      note: wantsNote,
     })
     activeTaskId.value = task_id
     upsertTask({
@@ -93,7 +88,7 @@ async function start() {
       videoUrl: tabUrl.value,
       platform: platform.value!,
       status: 'PENDING',
-      message: '已提交',
+      message: wantsNote ? '已收藏，正在处理' : '已收藏，正在归档',
       createdAt: Date.now(),
       updatedAt: Date.now(),
       title: normalizeVideoTitle(tabTitle.value),

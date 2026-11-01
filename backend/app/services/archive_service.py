@@ -47,8 +47,8 @@ def ensure_archivable(platform: str) -> None:
         )
 
 
-def _ydl_options(platform: str, output_dir: Path) -> dict:
-    max_height = storage.archive_max_height()
+def _ydl_options(platform: str, output_dir: Path, max_height: int | None = None) -> dict:
+    max_height = max_height or storage.archive_max_height()
     height = f"[height<={max_height}]"
     options = {
         **YDL_RETRY_OPTS,
@@ -73,10 +73,10 @@ def _ydl_options(platform: str, output_dir: Path) -> dict:
     return options
 
 
-def download_media(platform: str, url: str, output_dir: Path) -> Path:
+def download_media(platform: str, url: str, output_dir: Path, max_height: int | None = None) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     try:
-        with yt_dlp.YoutubeDL(_ydl_options(platform, output_dir)) as ydl:
+        with yt_dlp.YoutubeDL(_ydl_options(platform, output_dir, max_height)) as ydl:
             ydl.extract_info(url, download=True)
     except Exception as exc:  # yt-dlp raises DownloadError and friends
         raise ArchiveError("download_failed", f"下载原始内容失败：{exc}", retryable=True) from exc

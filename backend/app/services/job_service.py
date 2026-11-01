@@ -84,7 +84,7 @@ def active_job(db: Session, item_id: str, kind: str) -> Job | None:
     ).scalars().first()
 
 
-def enqueue_archive(db: Session, item_id: str) -> tuple[Job, bool]:
+def enqueue_archive(db: Session, item_id: str, payload: dict | None = None) -> tuple[Job, bool]:
     """Idempotent: an item already queued or running reuses the same job."""
     item = db.get(LibraryItem, item_id)
     if item is None:
@@ -94,7 +94,8 @@ def enqueue_archive(db: Session, item_id: str) -> tuple[Job, bool]:
     if existing is not None:
         return existing, False
 
-    job = Job(item_id=item_id, kind="archive", status="queued", stage="queued")
+    job = Job(item_id=item_id, kind="archive", status="queued", stage="queued",
+              payload=json.dumps(payload or {}, ensure_ascii=False))
     db.add(job)
     item.archive_status = "queued"
     item.updated_at = utcnow()
@@ -263,6 +264,10 @@ def execute_archive(job_id: str) -> None:
         url = (source.source_url if source else item.canonical_url) or item.canonical_url
         title = item.title
         expected_duration = item.duration_seconds
+        try:
+            job_payload = json.loads(job.payload or "{}")
+        except ValueError:
+            job_payload = {}
         item_id = item.id
         kind = item.kind
         cancel = bool(job.cancel_requested)
@@ -290,7 +295,9 @@ def execute_archive(job_id: str) -> None:
             return
 
         _set_stage(job_id, "downloading", "running")
-        downloaded = archive_service.download_media(platform, url, scratch)
+        downloaded = archive_service.download_media(
+            platform, url, scratch, max_height=job_payload.get("max_height") or None
+        )
         if _cancelled(job_id):
             _finish(job_id, "canceled", stage="canceled")
             return

@@ -108,6 +108,10 @@ export interface CreateItemInput {
   archive?: boolean
   note?: boolean
   style?: string
+  /** '', '720p', '1080p', 'original' — empty follows the backend default. */
+  quality?: string
+  provider_id?: string
+  model_name?: string
 }
 
 export interface QueuedJob {
@@ -158,6 +162,10 @@ export interface Annotation {
   block_id: string
   quote: string
   note: string
+  char_start: number
+  char_end: number
+  context_before: string
+  context_after: string
   created_at: string | null
 }
 

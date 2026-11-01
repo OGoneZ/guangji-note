@@ -8,7 +8,7 @@ const platform = detectPlatform(window.location.href)
 const busy = ref(false)
 const toast = ref<{ kind: 'ok' | 'err', text: string } | null>(null)
 
-const label = computed(() => platform ? `用 广记 总结这个${PLATFORM_LABELS[platform]}视频` : '')
+const label = computed(() => platform ? `收藏这个${PLATFORM_LABELS[platform]}视频到广记` : '')
 
 async function trigger() {
   if (!platform || busy.value)
@@ -23,7 +23,7 @@ async function trigger() {
     }, 'background')
     const ok = res && (res as any).ok
     toast.value = ok
-      ? { kind: 'ok', text: '已开始生成笔记，可在侧边栏 / popup 查看进度' }
+      ? { kind: 'ok', text: '已收藏到广记，可在侧边栏或 popup 查看进度' }
       : { kind: 'err', text: (res as any)?.error || '提交失败，请打开设置检查后端与供应商' }
   }
   catch (e) {

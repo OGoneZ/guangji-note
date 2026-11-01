@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Archive, FolderPlus, Link2, Sparkles } from 'lucide-react'
+import { ArrowRight, Archive, FolderPlus, Link2, Sparkles, Tag } from 'lucide-react'
 import toast from 'react-hot-toast'
+import { Link } from 'react-router-dom'
 import {
   Dialog,
   DialogContent,
@@ -12,6 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import LibrarySelect from '@/components/library/LibrarySelect'
 import { createCollection, createItem, getPreferences } from '@/services/library'
+import { fetchModels, getProviderList } from '@/services/model'
 import type { LibraryCollection } from '@/types/library'
 
 interface CollectDialogProps {
@@ -22,11 +24,24 @@ interface CollectDialogProps {
   onCollected?: (itemId: string) => void
 }
 
+interface ProviderRow {
+  id: string
+  name: string
+  enabled?: number
+}
+
 const STYLES = [
-  { value: '', label: '默认风格' },
+  { value: '__default__', label: '默认风格' },
   { value: '结构化笔记', label: '结构化笔记', description: '分点列出核心结论与论据' },
   { value: '简明摘要', label: '简明摘要', description: '用几段话讲清内容主线' },
   { value: '学习卡片', label: '学习卡片', description: '按知识点拆成问答形式' },
+]
+
+const QUALITIES = [
+  { value: '', label: '跟随默认', description: '使用后端的归档画质上限' },
+  { value: '720p', label: '720p', description: '更省空间' },
+  { value: '1080p', label: '1080p', description: '清晰度与空间的平衡' },
+  { value: 'original', label: '原始画质', description: '来源可获取的最高质量' },
 ]
 
 export default function CollectDialog({
@@ -37,39 +52,72 @@ export default function CollectDialog({
   onCollected,
 }: CollectDialogProps) {
   const queryClient = useQueryClient()
+  const preferences = useQuery({ queryKey: ['library', 'preferences'], queryFn: getPreferences })
+  const providersQuery = useQuery({
+    queryKey: ['providers', 'list'],
+    queryFn: () => getProviderList({ silent: true }) as unknown as Promise<ProviderRow[]>,
+    enabled: open,
+    retry: false,
+  })
+
   const [url, setUrl] = useState('')
   const [title, setTitle] = useState('')
+  const [tags, setTags] = useState<string[]>([])
+  const [tagDraft, setTagDraft] = useState('')
   const [collectionId, setCollectionId] = useState(defaultCollectionId)
-  const preferences = useQuery({ queryKey: ['library', 'preferences'], queryFn: getPreferences })
   const [archive, setArchive] = useState(true)
   const [note, setNote] = useState(false)
   const [style, setStyle] = useState('')
+  const [quality, setQuality] = useState('')
+  const [providerId, setProviderId] = useState('')
+  const [modelName, setModelName] = useState('')
   const [advanced, setAdvanced] = useState(false)
   const [error, setError] = useState('')
 
+  const providers = useMemo(
+    () => (providersQuery.data ?? []).filter(provider => provider.enabled !== 0),
+    [providersQuery.data]
+  )
+  const hasAi = providers.length > 0
+
+  const modelsQuery = useQuery({
+    queryKey: ['providers', 'models', providerId],
+    queryFn: async () => {
+      const response = (await fetchModels(providerId)) as unknown as {
+        data?: { models?: { data?: { id: string }[] } }
+        models?: { data?: { id: string }[] }
+      }
+      const rows = response?.data?.models?.data ?? response?.models?.data ?? []
+      return rows.map(row => String(row.id))
+    },
+    enabled: open && Boolean(providerId),
+    retry: false,
+  })
+
   useEffect(() => {
-    if (open) {
-      setUrl('')
-      setTitle('')
-      setCollectionId(defaultCollectionId)
-      setArchive(preferences.data?.archive_on_collect ?? true)
-      setNote(preferences.data?.note_on_collect ?? false)
-      setStyle(preferences.data?.note_style ?? '')
-      setAdvanced(false)
-      setError('')
-    }
-  }, [open, defaultCollectionId, preferences.data])
+    if (!open) return
+    setUrl('')
+    setTitle('')
+    setTags([])
+    setTagDraft('')
+    setCollectionId(defaultCollectionId)
+    setArchive(preferences.data?.archive_on_collect ?? true)
+    setNote((preferences.data?.note_on_collect ?? false) && hasAi)
+    setStyle(preferences.data?.note_style ?? '')
+    setQuality('')
+    setProviderId(providers[0]?.id ?? '')
+    setModelName('')
+    setAdvanced(false)
+    setError('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, defaultCollectionId, preferences.data, hasAi])
 
   const mutation = useMutation({
     mutationFn: createItem,
     onSuccess: data => {
       queryClient.invalidateQueries({ queryKey: ['library'] })
-      const queued = data.jobs.length
-        ? `，已排队 ${data.jobs.length} 个任务`
-        : ''
-      toast.success(
-        data.created ? `已加入收藏库${queued}` : `这条内容已在收藏库${queued}`
-      )
+      const queued = data.jobs.length ? `，已排队 ${data.jobs.length} 个任务` : ''
+      toast.success(`${data.created ? '已加入收藏库' : '这条内容已在收藏库'}${queued}`)
       onOpenChange(false)
       onCollected?.(data.item.id)
     },
@@ -96,9 +144,13 @@ export default function CollectDialog({
       url: value,
       title: title.trim(),
       collection_ids: collectionId ? [collectionId] : [],
+      tags,
       archive,
-      note,
+      note: note && hasAi,
       style,
+      quality,
+      provider_id: note && hasAi ? providerId || undefined : undefined,
+      model_name: note && hasAi ? modelName || undefined : undefined,
     })
   }
 
@@ -109,7 +161,7 @@ export default function CollectDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="gap-0 border-line bg-paper p-6 sm:max-w-[580px]">
+      <DialogContent className="lib-scroll max-h-[92vh] gap-0 overflow-y-auto border-line bg-paper p-6 sm:max-w-[580px]">
         <DialogHeader className="gap-1 text-left">
           <span className="text-[11px] font-semibold tracking-[2px] text-accent">保存有用的内容</span>
           <DialogTitle className="text-[22px] font-semibold text-ink">收进你的收藏库</DialogTitle>
@@ -188,6 +240,46 @@ export default function CollectDialog({
           </div>
         </div>
 
+        <div className="mt-4">
+          <label htmlFor="collect-tag" className="mb-1.5 block text-[12px] font-medium text-ink">
+            标签 <span className="font-normal text-muted">（回车添加）</span>
+          </label>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {tags.map(tag => (
+              <span key={tag} className="inline-flex items-center gap-1 rounded bg-[#f1f4ee] px-2 py-0.5 text-[10px] text-[#6b7a6b]">
+                {tag}
+                <button
+                  type="button"
+                  onClick={() => setTags(current => current.filter(value => value !== tag))}
+                  aria-label={`移除标签 ${tag}`}
+                  className="lib-focus text-muted hover:text-warn"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            <div className="relative min-w-[140px] flex-1">
+              <Tag className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#a5b0a3]" />
+              <input
+                id="collect-tag"
+                value={tagDraft}
+                onChange={event => setTagDraft(event.target.value)}
+                onKeyDown={event => {
+                  if (event.key !== 'Enter') return
+                  event.preventDefault()
+                  const value = tagDraft.trim().slice(0, 60)
+                  if (!value) return
+                  setTags(current => (current.includes(value) ? current : [...current, value]))
+                  setTagDraft('')
+                }}
+                maxLength={60}
+                placeholder="例如：知识管理"
+                className="lib-focus w-full rounded-[var(--radius-control)] border border-line bg-[#fafcf8] py-1.5 pl-8 pr-2 text-[12px] text-ink placeholder:text-[#a5b0a3]"
+              />
+            </div>
+          </div>
+        </div>
+
         <fieldset className="mt-4 grid gap-2">
           <legend className="sr-only">同时执行的动作</legend>
           <label
@@ -213,15 +305,16 @@ export default function CollectDialog({
           </label>
 
           <label
-            className={`flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-control)] border p-3 ${
-              note ? 'border-[#a9bda3] bg-[#f3f7ee]' : 'border-line'
-            }`}
+            className={`flex items-start gap-2.5 rounded-[var(--radius-control)] border p-3 ${
+              note && hasAi ? 'border-[#a9bda3] bg-[#f3f7ee]' : 'border-line'
+            } ${hasAi ? 'cursor-pointer' : 'cursor-default'}`}
           >
             <input
               type="checkbox"
-              checked={note}
+              checked={note && hasAi}
+              disabled={!hasAi}
               onChange={event => setNote(event.target.checked)}
-              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-accent)]"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-accent)] disabled:opacity-40"
             />
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5 text-[12px] font-medium text-ink">
@@ -229,8 +322,18 @@ export default function CollectDialog({
                 同时生成 AI 笔记
               </span>
               <span className="mt-0.5 block text-[10px] leading-relaxed text-muted">
-                需要先有转写文本；没有配置模型时会明确报错，不会假装生成。
+                {hasAi
+                  ? '需要先有转写文本；笔记失败可以单独重试。'
+                  : '还没有可用的 AI 模型。现在可以只收藏，稍后在设置里配置模型再生成。'}
               </span>
+              {!hasAi && (
+                <Link
+                  to="/settings/system/model"
+                  className="lib-focus mt-1 inline-block text-[10px] text-accent underline"
+                >
+                  去配置模型
+                </Link>
+              )}
             </span>
           </label>
         </fieldset>
@@ -241,18 +344,58 @@ export default function CollectDialog({
           aria-expanded={advanced}
           className="lib-focus mt-3 self-start text-[11px] text-muted underline-offset-2 hover:text-accent hover:underline"
         >
-          {advanced ? '收起高级选项' : '高级选项（笔记风格）'}
+          {advanced ? '收起高级选项' : '高级选项（画质、模型、笔记风格）'}
         </button>
 
         {advanced && (
-          <div className="mt-2">
-            <span className="mb-1.5 block text-[12px] font-medium text-ink">笔记风格</span>
-            <LibrarySelect
-              ariaLabel="笔记风格"
-              value={style || '__default__'}
-              onChange={value => setStyle(value === '__default__' ? '' : value)}
-              options={[{ value: '__default__', label: '默认风格' }, ...STYLES.filter(s => s.value)]}
-            />
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            <div>
+              <span className="mb-1.5 block text-[12px] font-medium text-ink">归档画质</span>
+              <LibrarySelect
+                ariaLabel="归档画质"
+                value={quality || '__default__'}
+                onChange={value => setQuality(value === '__default__' ? '' : value)}
+                options={
+                  QUALITIES.map(option => ({ ...option, value: option.value || '__default__' }))
+                }
+              />
+            </div>
+            <div>
+              <span className="mb-1.5 block text-[12px] font-medium text-ink">笔记风格</span>
+              <LibrarySelect
+                ariaLabel="笔记风格"
+                value={style || '__default__'}
+                onChange={value => setStyle(value === '__default__' ? '' : value)}
+                options={STYLES}
+              />
+            </div>
+            <div>
+              <span className="mb-1.5 block text-[12px] font-medium text-ink">模型提供商</span>
+              <LibrarySelect
+                ariaLabel="模型提供商"
+                value={providerId || '__none__'}
+                onChange={value => {
+                  setProviderId(value === '__none__' ? '' : value)
+                  setModelName('')
+                }}
+                options={[
+                  { value: '__none__', label: hasAi ? '未选择' : '尚未配置' },
+                  ...providers.map(provider => ({ value: provider.id, label: provider.name })),
+                ]}
+              />
+            </div>
+            <div>
+              <span className="mb-1.5 block text-[12px] font-medium text-ink">模型</span>
+              <LibrarySelect
+                ariaLabel="模型"
+                value={modelName || '__auto__'}
+                onChange={value => setModelName(value === '__auto__' ? '' : value)}
+                options={[
+                  { value: '__auto__', label: '自动选择第一个模型' },
+                  ...(modelsQuery.data ?? []).map(name => ({ value: name, label: name })),
+                ]}
+              />
+            </div>
           </div>
         )}
 

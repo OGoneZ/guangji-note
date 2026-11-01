@@ -399,3 +399,29 @@ def test_export_reports_missing_artifacts_instead_of_faking(client):
         assert response.json()["code"] == "export_not_ready"
     package = client.get(f"/api/library/items/{item_id}/export-package.zip")
     assert package.status_code == 404
+
+
+# --------------------------------------------------------------------------
+# 13. trash purge actually deletes (rows and files)
+# --------------------------------------------------------------------------
+
+def test_trash_purge_removes_rows_and_files(client):
+    item_id = _item(client, "https://example.com/posts/purge-me", "待清空")
+    folder = storage.item_dir(item_id)
+    (folder / "media").mkdir(parents=True, exist_ok=True)
+    (folder / "media" / "video.mp4").write_bytes(b"x" * 32)
+
+    client.post(f"/api/library/items/{item_id}/trash")
+    preview = client.get("/api/library/trash/preview").json()["data"]
+    assert preview["items"] == 1
+
+    # Requires an explicit confirmation.
+    assert client.post("/api/library/trash/purge").status_code == 400
+
+    purged = client.post("/api/library/trash/purge?confirm=true").json()["data"]
+    assert purged["items"] == 1
+
+    # The row is gone from both lists and the files are gone from disk.
+    assert client.get("/api/library/items", params={"trashed": "true"}).json()["data"]["items"] == []
+    assert client.get(f"/api/library/items/{item_id}").status_code == 404
+    assert not folder.exists()

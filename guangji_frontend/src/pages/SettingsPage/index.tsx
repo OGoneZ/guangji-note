@@ -1,25 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowUpRight, HardDrive, Loader2, ShieldCheck, Trash2 } from 'lucide-react'
+import { ArrowLeft, HardDrive, Loader2, ShieldCheck, Trash2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import LibrarySelect from '@/components/library/LibrarySelect'
-import request from '@/utils/request'
 import { getFacets, getPreferences, getStorage, purgeTrash, trashPreview, updatePreferences } from '@/services/library'
 import { queryKeys } from '@/lib/queryClient'
 import { useViewPreferences } from '@/hooks/useViewPreferences'
-
-const PLATFORMS = [
-  { key: 'bilibili', label: '哔哩哔哩' },
-  { key: 'youtube', label: 'YouTube' },
-  { key: 'douyin', label: '抖音' },
-  { key: 'kuaishou', label: '快手' },
-]
-
-const ADVANCED_LINKS = [
-  { to: '/settings/system/model', title: 'AI 模型与提供商', hint: '模型、密钥与提供商管理' },
-  { to: '/settings/system/transcriber', title: '语音转写引擎', hint: '字幕优先级、本地或在线转写' },
-  { to: '/settings/system/download', title: '下载器与代理', hint: '平台 Cookie、代理与清晰度' },
-]
+import AiSection from './components/AiSection'
+import PlatformSection from './components/PlatformSection'
 
 function gb(bytes: number | undefined): string {
   if (!bytes) return '—'
@@ -33,21 +21,6 @@ export default function SettingsPage() {
   const preferences = useQuery({ queryKey: ['library', 'preferences'], queryFn: getPreferences })
   const preview = useQuery({ queryKey: ['library', 'trash-preview'], queryFn: trashPreview })
   const { preferences: view, update: updateView } = useViewPreferences()
-
-  const cookieStatus = useQuery({
-    queryKey: ['library', 'cookies'],
-    queryFn: async () => {
-      const entries = await Promise.all(
-        PLATFORMS.map(async platform => {
-          const data = await request
-            .get(`/get_downloader_cookie/${platform.key}`, { suppressToast: true })
-            .catch(() => null)
-          return [platform.key, Boolean(data)] as const
-        })
-      )
-      return Object.fromEntries(entries) as Record<string, boolean>
-    },
-  })
 
   const savePreferences = useMutation({
     mutationFn: updatePreferences,
@@ -203,30 +176,9 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        <section className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">
-          <h2 className="text-[15px] font-semibold">平台连接</h2>
-          <p className="mt-1 text-[11px] text-muted">需要登录态的内容（如 B 站高码率、YouTube 会员）才需要配置 Cookie。</p>
-          <ul className="mt-3 flex flex-col divide-y divide-line">
-            {PLATFORMS.map(platform => {
-              const ready = cookieStatus.data?.[platform.key]
-              return (
-                <li key={platform.key} className="flex items-center justify-between gap-4 py-2.5">
-                  <span className="text-[12px] text-ink">{platform.label}</span>
-                  <span className={`text-[11px] ${ready ? 'text-accent' : 'text-muted'}`}>
-                    {cookieStatus.isPending ? '读取中…' : ready ? '已配置 Cookie' : '未配置'}
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
-          <Link
-            to="/settings/system/download"
-            className="lib-focus mt-3 inline-flex items-center gap-1 text-[11px] text-accent hover:underline"
-          >
-            管理平台 Cookie 与代理
-            <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-          </Link>
-        </section>
+        <AiSection />
+
+        <PlatformSection />
 
         <section className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">
           <h2 className="flex items-center gap-2 text-[15px] font-semibold">
@@ -294,25 +246,13 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        <section className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">
-          <h2 className="text-[15px] font-semibold">高级配置</h2>
-          <p className="mt-1 text-[11px] text-muted">这些页面仍是旧版设置界面，会在后续阶段并入这里。</p>
-          <div className="mt-3 flex flex-col divide-y divide-line">
-            {ADVANCED_LINKS.map(entry => (
-              <Link
-                key={entry.to}
-                to={entry.to}
-                className="lib-focus flex items-center justify-between gap-4 py-3 hover:text-accent"
-              >
-                <span>
-                  <span className="block text-[12px] font-medium">{entry.title}</span>
-                  <span className="block text-[11px] text-muted">{entry.hint}</span>
-                </span>
-                <ArrowUpRight className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
-              </Link>
-            ))}
-          </div>
-        </section>
+        <p className="mt-6 text-center text-[11px] text-muted">
+          代理、下载器与提供商编辑仍保留在
+          <Link to="/settings/system/download" className="lib-focus mx-1 text-accent hover:underline">
+            高级设置
+          </Link>
+          中，后续会并入这里。
+        </p>
       </div>
     </div>
   )

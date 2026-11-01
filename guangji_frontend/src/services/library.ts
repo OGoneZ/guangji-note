@@ -184,7 +184,15 @@ export const listAnnotations = (id: string): Promise<Annotation[]> =>
 
 export const addAnnotation = (
   id: string,
-  payload: { block_id: string; quote?: string; note?: string }
+  payload: {
+    block_id: string
+    quote?: string
+    note?: string
+    char_start?: number
+    char_end?: number
+    context_before?: string
+    context_after?: string
+  }
 ): Promise<Annotation> => request.post(`/library/items/${id}/annotations`, payload, { suppressToast: true })
 
 export const removeAnnotation = (id: string, annotationId: string): Promise<null> =>
@@ -201,6 +209,8 @@ export interface LibraryPreferences {
   archive_on_collect: boolean
   note_on_collect: boolean
   note_style: string
+  note_provider_id: string
+  note_model_name: string
 }
 
 export const getPreferences = (): Promise<LibraryPreferences> =>

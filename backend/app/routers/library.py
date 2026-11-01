@@ -55,6 +55,12 @@ class CreateItemRequest(BaseModel):
     archive: bool = False
     note: bool = False
     style: str = Field(default="", max_length=120)
+    quality: str = Field(default="", max_length=32)
+    provider_id: str | None = None
+    model_name: str | None = None
+
+    def max_height(self) -> int | None:
+        return {"720p": 720, "1080p": 1080, "original": 0}.get(self.quality) or None
 
 
 class BulkRequest(BaseModel):
@@ -67,6 +73,10 @@ class AnnotationRequest(BaseModel):
     block_id: str = Field(min_length=1, max_length=32)
     quote: str = Field(default="", max_length=2000)
     note: str = Field(default="", max_length=2000)
+    char_start: int = Field(default=0, ge=0)
+    char_end: int = Field(default=0, ge=0)
+    context_before: str = Field(default="", max_length=400)
+    context_after: str = Field(default="", max_length=400)
 
 
 class UpdateItemRequest(BaseModel):
@@ -165,11 +175,14 @@ def create_item(body: CreateItemRequest, db: Session = Depends(get_db)):
     if body.archive or body.note:
         try:
             if body.archive:
-                archive_job, _ = job_service.enqueue_archive(db, item["id"])
+                archive_job, _ = job_service.enqueue_archive(
+                    db, item["id"], {"max_height": body.max_height()}
+                )
                 jobs.append(job_service.job_dto(archive_job))
             if body.note:
                 note_job, _ = job_service.enqueue_note(
-                    db, item["id"], {"style": body.style, "provider_id": None, "model_name": None}
+                    db, item["id"],
+                    {"style": body.style, "provider_id": body.provider_id, "model_name": body.model_name},
                 )
                 jobs.append(job_service.job_dto(note_job))
             db.commit()
@@ -602,7 +615,12 @@ def list_annotations(item_id: str, db: Session = Depends(get_db)):
 @router.post("/library/items/{item_id}/annotations")
 def create_annotation(item_id: str, body: AnnotationRequest, db: Session = Depends(get_db)):
     try:
-        data = lib.add_annotation(db, item_id, block_id=body.block_id, quote=body.quote, note=body.note)
+        data = lib.add_annotation(
+            db, item_id,
+            block_id=body.block_id, quote=body.quote, note=body.note,
+            char_start=body.char_start, char_end=body.char_end,
+            context_before=body.context_before, context_after=body.context_after,
+        )
         db.commit()
     except lib.LibraryError as err:
         db.rollback()
@@ -735,6 +753,8 @@ class PreferencesRequest(BaseModel):
     archive_on_collect: bool | None = None
     note_on_collect: bool | None = None
     note_style: str | None = None
+    note_provider_id: str | None = None
+    note_model_name: str | None = None
 
 
 @router.get("/library/preferences")
@@ -801,5 +821,7 @@ def trash_purge(confirm: bool = False, db: Session = Depends(get_db)):
             removed_dirs += 1
         db.delete(item)
         removed_items += 1
-    db.flush()
+    # Deleting rows only flushes to the transaction; without the commit the
+    # session closes and rolls everything back.
+    db.commit()
     return R.success(data={"items": removed_items, "folders": removed_dirs}, msg="回收站已清空")

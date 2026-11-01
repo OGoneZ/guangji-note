@@ -19,6 +19,7 @@ import {
   updateItem,
 } from '@/services/library'
 import { queryKeys } from '@/lib/queryClient'
+import { apiUrl } from '@/lib/apiUrl'
 
 const ARCHIVE_HINT: Record<string, string> = {
   none: '这份内容目前只保存了链接。原链接一旦失效，内容将无法再获取。',
@@ -211,9 +212,46 @@ export default function ContentDetailPage() {
               readingSize={preferences.readingSize}
               focus={focus}
             />
-          ) : (
+          ) : item.archive_status === 'ready' ? (
             <div className="lib-cover overflow-hidden rounded-[var(--radius-card)] border border-line bg-paper">
               <CoverArt seed={item.id} title={item.title} kind={item.kind} />
+            </div>
+          ) : (
+            <div className="rounded-[var(--radius-card)] border border-dashed border-line-strong bg-paper px-6 py-12 text-center">
+              <p className="text-[15px] font-medium text-ink">
+                {item.archive_status === 'failed'
+                  ? '这篇文章没有保存成功'
+                  : item.archive_status === 'missing'
+                    ? '本地正文文件缺失'
+                    : '这篇文章目前只有链接'}
+              </p>
+              <p className="mx-auto mt-2 max-w-[420px] text-[12px] leading-relaxed text-muted">
+                {item.archive_status === 'failed'
+                  ? '可能是原页面需要登录、已下架，或是动态页面。收藏和笔记都还在，可以稍后重试。'
+                  : '正文快照尚未生成。原链接失效后，这篇文章将无法再读到内容。'}
+              </p>
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => archive.mutate()}
+                  disabled={archive.isPending}
+                  className="lib-focus inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-accent px-3.5 py-2 text-[12px] font-medium text-white hover:bg-accent-strong disabled:opacity-60"
+                >
+                  <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                  {archive.isPending ? '正在排队…' : item.archive_status === 'failed' ? '重试归档' : '归档正文'}
+                </button>
+                {item.source_url && (
+                  <a
+                    href={item.source_url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="lib-focus inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border border-line px-3.5 py-2 text-[12px] text-ink-soft hover:bg-accent-soft"
+                  >
+                    打开原链接
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                )}
+              </div>
             </div>
           )}
 
@@ -315,7 +353,7 @@ export default function ContentDetailPage() {
                 entry.ready ? (
                   <a
                     key={entry.kind}
-                    href={`/api/library/items/${item.id}/export/${entry.kind}`}
+                    href={apiUrl(`/api/library/items/${item.id}/export/${entry.kind}`)}
                     className="lib-focus rounded border border-line bg-paper px-2 py-1 text-ink-soft hover:bg-accent-soft"
                   >
                     {entry.label}
@@ -332,7 +370,7 @@ export default function ContentDetailPage() {
               )}
               {item.archive_status === 'ready' ? (
                 <a
-                  href={`/api/library/items/${item.id}/export-package.zip`}
+                  href={apiUrl(`/api/library/items/${item.id}/export-package.zip`)}
                   className="lib-focus rounded border border-line bg-paper px-2 py-1 text-ink-soft hover:bg-accent-soft"
                 >
                   归档包 .zip

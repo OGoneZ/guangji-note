@@ -197,6 +197,12 @@ class Annotation(Base):
     block_id = Column(String(32), nullable=False)
     quote = Column(Text, nullable=False, default="")
     note = Column(Text, nullable=False, default="")
+    # Position inside the block plus surrounding text, so the highlight still
+    # resolves if the article is re-extracted or re-rendered with different CSS.
+    char_start = Column(Integer, nullable=False, default=0)
+    char_end = Column(Integer, nullable=False, default=0)
+    context_before = Column(Text, nullable=False, default="")
+    context_after = Column(Text, nullable=False, default="")
     created_at = Column(DateTime, nullable=False, default=utcnow)
 
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, CheckSquare, LayoutGrid, List, Loader2, Plus, Search, SquareX } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -18,6 +18,7 @@ import {
 } from '@/services/library'
 import { queryKeys } from '@/lib/queryClient'
 import { useViewPreferences } from '@/hooks/useViewPreferences'
+import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import type { ContentItem, ItemKind, LibraryFilters } from '@/types/library'
 
 const NAV_TITLES: Record<string, { title: string; hint: string }> = {
@@ -60,6 +61,8 @@ export default function LibraryPage() {
   const [collectOpen, setCollectOpen] = useState(false)
   const [selectionMode, setSelectionMode] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
+  const online = useOnlineStatus()
+  const scrollRef = useRef<HTMLDivElement | null>(null)
 
   // Keep the input in sync when the URL changes (back/forward navigation).
   useEffect(() => setSearch(urlQuery), [urlQuery])
@@ -99,12 +102,60 @@ export default function LibraryPage() {
     [urlQuery, kind, platform, tag, sort, nav]
   )
 
+  const cacheKey = `guangji.library.cache:${JSON.stringify(filters)}`
   const itemsQuery = useInfiniteQuery({
     queryKey: queryKeys.items(filters as Record<string, unknown>),
     initialPageParam: '',
     queryFn: ({ pageParam }) => listItems({ ...filters, cursor: pageParam as string }),
     getNextPageParam: lastPage => lastPage.next_cursor ?? undefined,
+    initialData: () => {
+      // Reopening offline should still show what was last loaded, clearly labelled.
+      try {
+        const raw = localStorage.getItem(cacheKey)
+        if (!raw) return undefined
+        return { pages: [JSON.parse(raw)], pageParams: [''] }
+      } catch {
+        return undefined
+      }
+    },
+    initialDataUpdatedAt: 0,
   })
+  const cachedPages = itemsQuery.data
+
+  useEffect(() => {
+    const firstPage = cachedPages?.pages?.[0]
+    if (!firstPage) return
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(firstPage))
+    } catch {
+      // Quota or private mode: caching is best-effort.
+    }
+  }, [cacheKey, cachedPages])
+
+  // Returning from a detail page should land where the user left off.
+  const scrollKey = `guangji.library.scroll:${params.toString()}`
+  useEffect(() => {
+    const saved = Number(sessionStorage.getItem(scrollKey) ?? '0')
+    if (saved > 0) scrollRef.current?.scrollTo({ top: saved })
+  }, [scrollKey])
+
+  useEffect(() => {
+    const node = scrollRef.current
+    if (!node) return
+    let frame = 0
+    const onScroll = () => {
+      if (frame) return
+      frame = window.requestAnimationFrame(() => {
+        frame = 0
+        sessionStorage.setItem(scrollKey, String(node.scrollTop))
+      })
+    }
+    node.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      node.removeEventListener('scroll', onScroll)
+      if (frame) window.cancelAnimationFrame(frame)
+    }
+  }, [scrollKey])
 
   // Fetched separately so "continue" is never limited to the first page.
   // Any `['library']` invalidation also matches this prefix, so trash / star /
@@ -288,7 +339,7 @@ export default function LibraryPage() {
           </div>
         )}
 
-        <div className="lib-scroll flex-1 overflow-y-auto">
+        <div ref={scrollRef} className="lib-scroll flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1500px] px-8 py-7">
             <section className="mb-6">
               <span className="text-[11px] font-semibold tracking-[2px] text-accent">
@@ -297,6 +348,15 @@ export default function LibraryPage() {
               <h1 className="mt-1.5 text-[30px] font-semibold tracking-[-0.5px] text-ink">{activeTitle}</h1>
               <p className="mt-1 text-[13px] text-muted">{activeHint}</p>
             </section>
+
+            {!online && (
+              <div
+                role="status"
+                className="mb-4 rounded-[var(--radius-control)] border border-[#e2d3c4] bg-[#f7f1e8] px-3 py-2 text-[11px] text-[#8a6d4b]"
+              >
+                当前处于离线状态，显示的是上次加载的缓存内容；恢复网络后会自动刷新。
+              </div>
+            )}
 
             {isEmptyLibrary ? (
               <section className="rounded-[var(--radius-card)] border border-dashed border-line-strong bg-paper/60 px-6 py-16 text-center">

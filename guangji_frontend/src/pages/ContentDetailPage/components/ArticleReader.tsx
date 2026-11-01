@@ -5,6 +5,7 @@ import toast from 'react-hot-toast'
 import type { ArticleBlock, ArticleSnapshot, ContentItemDetail } from '@/types/library'
 import type { Annotation } from '@/types/library'
 import { addAnnotation, listAnnotations, removeAnnotation, saveProgress } from '@/services/library'
+import { apiUrl } from '@/lib/apiUrl'
 
 interface ArticleReaderProps {
   item: ContentItemDetail
@@ -117,9 +118,27 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
         await removeAnnotation(item.id, existing)
         return { removed: existing }
       }
+      // Prefer the user's text selection; fall back to the whole block.
+      const selection = window.getSelection()
+      let start = 0
+      let end = block.text.length
+      let quote = block.text
+      if (selection && !selection.isCollapsed && selection.toString().trim().length > 1) {
+        const picked = selection.toString().trim()
+        const at = block.text.indexOf(picked.slice(0, 30))
+        if (at >= 0) {
+          start = at
+          end = at + picked.length
+          quote = picked
+        }
+      }
       const created = await addAnnotation(item.id, {
         block_id: block.id,
-        quote: block.text.slice(0, 400),
+        quote: quote.slice(0, 2000),
+        char_start: start,
+        char_end: end,
+        context_before: block.text.slice(Math.max(0, start - 60), start),
+        context_after: block.text.slice(end, end + 60),
       })
       return { created }
     },
@@ -325,7 +344,7 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
               return (
                 <figure key={block.id} data-block={block.id} className="my-6">
                   <img
-                    src={block.src}
+                    src={apiUrl(block.src ?? '')}
                     alt={block.text || '文章配图'}
                     loading="lazy"
                     className="w-full rounded-lg border border-line bg-paper"
