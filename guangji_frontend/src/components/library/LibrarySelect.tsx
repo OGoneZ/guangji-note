@@ -50,7 +50,7 @@ export default function LibrarySelect({
       <SelectTrigger
         aria-label={ariaLabel}
         className={[
-          'lib-focus group gap-2 rounded-[var(--radius-control)] text-[12px] text-ink transition-colors data-[state=open]:[&>svg]:rotate-180',
+          'lib-focus lib-tap group gap-2 rounded-[var(--radius-control)] text-[12px] text-ink transition-colors data-[state=open]:[&>svg]:rotate-180',
           filter
             ? 'h-8 w-auto min-w-[104px] border-transparent bg-transparent px-2 hover:border-line hover:bg-accent-soft data-[state=open]:border-line-strong data-[state=open]:bg-paper'
             : 'h-[42px] w-full border-line bg-[#fafcf8] px-3 hover:border-line-strong data-[state=open]:border-[#77a189] data-[state=open]:bg-paper',

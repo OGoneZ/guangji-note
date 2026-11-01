@@ -9,6 +9,7 @@ handing credentials back to the browser.
 from __future__ import annotations
 
 import json
+import platform
 
 from fastapi import APIRouter, BackgroundTasks, Depends
 from fastapi.responses import JSONResponse
@@ -91,6 +92,8 @@ def get_ai_settings(db: Session = Depends(get_db)):
             "name": row.name,
             "type": row.type,
             "enabled": bool(row.enabled),
+            "logo": row.logo,
+            "base_url": row.base_url,
             # Never echo the key: the UI only needs to know whether it is set.
             "configured": bool((row.api_key or "").strip()),
             "models": _provider_models(db, row.id),
@@ -107,9 +110,17 @@ def get_ai_settings(db: Session = Depends(get_db)):
             "type": config.get("transcriber_type"),
             "whisper_model_size": config.get("whisper_model_size"),
             "available_types": _available_transcriber_types(),
+            "whisper_model_sizes": _whisper_sizes(),
+            "mlx_whisper_available": platform.system() == "Darwin",
         },
         "ready": any(p["configured"] and p["models"] for p in providers),
     })
+
+
+def _whisper_sizes() -> list[str]:
+    from app.routers.config import WHISPER_MODEL_SIZES
+
+    return list(WHISPER_MODEL_SIZES)
 
 
 def _available_transcriber_types() -> list[dict]:
@@ -273,7 +284,21 @@ def transcriber_models():
         except Exception:  # noqa: BLE001 - a missing model is simply "not downloaded"
             downloaded = False
         rows.append(dl_state.status_row(size, downloaded))
-    return R.success(data={"models": rows})
+    mlx_rows = []
+    if platform.system() == "Darwin":
+        try:
+            from app.routers.config import _check_mlx_whisper_model_exists
+
+            for size in WHISPER_MODEL_SIZES:
+                mlx_rows.append(dl_state.status_row(size, _check_mlx_whisper_model_exists(size), key=f"mlx-{size}"))
+        except Exception:  # noqa: BLE001
+            mlx_rows = []
+    return R.success(data={
+        "models": rows,
+        "whisper": rows,
+        "mlx_whisper": mlx_rows,
+        "mlx_available": platform.system() == "Darwin",
+    })
 
 
 @router.post("/settings/transcriber/models/download")
@@ -286,3 +311,99 @@ def download_transcriber_model(body: TranscribeDownloadRequest, background: Back
         background,
     )
     return result
+
+
+# --------------------------------------------------------------------------
+# runtime status, transcriber and provider lifecycle
+# --------------------------------------------------------------------------
+
+class TranscriberRequest(BaseModel):
+    transcriber_type: str = Field(min_length=1, max_length=40)
+    whisper_model_size: str | None = Field(default=None, max_length=40)
+
+
+@router.get("/settings/status")
+def runtime_status():
+    """Small, honest status payload: what the backend can actually confirm."""
+    import os
+    import shutil
+
+    config = TranscriberConfigManager().get_config()
+    ffmpeg_path = os.getenv("FFMPEG_BIN_PATH") or shutil.which("ffmpeg")
+    ffmpeg_ok = bool(ffmpeg_path)
+    port = int(os.getenv("BACKEND_PORT", "8483"))
+    return R.success(data={
+        "health": {"backend": "ok", "ffmpeg": ffmpeg_ok},
+        "deploy": {
+            "backend": {"status": "ok", "port": port},
+            "cuda": {"available": False, "version": None, "gpu_name": None},
+            "whisper": {
+                "model_size": config.get("whisper_model_size"),
+                "transcriber_type": config.get("transcriber_type"),
+            },
+            "ffmpeg": {"available": ffmpeg_ok},
+        },
+    })
+
+
+@router.put("/settings/transcriber")
+def set_transcriber(body: TranscriberRequest):
+    manager = TranscriberConfigManager()
+    current = manager.get_config()
+    size = body.whisper_model_size or current.get("whisper_model_size")
+    manager.update_config(transcriber_type=body.transcriber_type, whisper_model_size=size)
+    updated = manager.get_config()
+    return R.success(data={
+        "type": updated.get("transcriber_type"),
+        "whisper_model_size": updated.get("whisper_model_size"),
+    }, msg="转写配置已保存")
+
+
+@router.post("/settings/providers/{provider_id}/test")
+def test_provider(provider_id: str, db: Session = Depends(get_db)):
+    from app.gpt.gpt_factory import GPTFactory
+    from app.models.model_config import ModelConfig
+
+    provider = db.query(Provider).filter(Provider.id == provider_id).first()
+    if provider is None:
+        return JSONResponse(status_code=404, content={"code": "provider_not_found", "msg": "提供商不存在", "data": None})
+    models = _provider_models(db, provider_id)
+    if not models:
+        return JSONResponse(status_code=400, content={"code": "model_missing", "msg": "这个提供商还没有模型", "data": None})
+    try:
+        config = ModelConfig(
+            api_key=provider.api_key, base_url=provider.base_url,
+            model_name=models[0], provider=provider.type, name=provider.name,
+        )
+        GPTFactory().from_config(config).list_models()
+    except Exception as exc:  # noqa: BLE001 - the failure itself is the answer
+        return JSONResponse(status_code=400, content={"code": "provider_unreachable", "msg": f"连通性测试失败：{exc}", "data": None})
+    return R.success(msg="连通性正常")
+
+
+@router.delete("/settings/providers/{provider_id}")
+def delete_provider(provider_id: str, db: Session = Depends(get_db)):
+    provider = db.query(Provider).filter(Provider.id == provider_id).first()
+    if provider is None:
+        return JSONResponse(status_code=404, content={"code": "provider_not_found", "msg": "提供商不存在", "data": None})
+    db.query(Model).filter(Model.provider_id == provider_id).delete()
+    db.delete(provider)
+    db.commit()
+    return R.success(msg="提供商已删除")
+
+
+@router.delete("/settings/models/{model_id}")
+def delete_model(model_id: int, db: Session = Depends(get_db)):
+    row = db.query(Model).filter(Model.id == model_id).first()
+    if row is None:
+        return JSONResponse(status_code=404, content={"code": "model_not_found", "msg": "模型不存在", "data": None})
+    provider_id = row.provider_id
+    db.delete(row)
+    db.commit()
+    return R.success(data={"provider_id": str(provider_id), "models": _provider_models(db, str(provider_id))})
+
+
+@router.get("/sys_check")
+def sys_check():
+    """Readiness probe used by the web/desktop shell before rendering the app."""
+    return R.success()

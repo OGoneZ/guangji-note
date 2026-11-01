@@ -126,11 +126,23 @@ def _article_segments(item_id: str) -> list[dict]:
     article = article_service.load_article(item_id)
     if not article:
         return []
-    blocks = [
-        {"start": float(index), "end": float(index + 1), "text": block.get("text") or ""}
-        for index, block in enumerate(article.get("blocks") or [])
-        if block.get("type") != "image" and (block.get("text") or "").strip()
-    ]
+    blocks = []
+    position = 0
+    for block in article.get("blocks") or []:
+        if block.get("type") == "image":
+            continue
+        text = (block.get("text") or "").strip()
+        if not text:
+            continue
+        # `start` doubles as the citation number; keep the real block id so a
+        # reference maps to the paragraph even when images interleave.
+        blocks.append({
+            "start": float(position),
+            "end": float(position + 1),
+            "text": text,
+            "block_id": block.get("id") or "",
+        })
+        position += 1
     return blocks
 
 
@@ -350,6 +362,14 @@ def ask(db: Session, item_id: str, question: str, *, history: list[dict] | None 
     except Exception as exc:  # noqa: BLE001
         raise NoteError("ask_failed", f"问答失败：{exc}", retryable=True) from exc
 
+    # Only cite points that actually exist in the transcript / media, so a
+    # hallucinated [99:00] never becomes a jump that goes nowhere.
+    valid_starts = sorted({round(float(s.get("start", 0)), 1) for s in segments})
+    duration = None
+    item = db.get(LibraryItem, item_id)
+    if item is not None:
+        duration = item.duration_seconds
+
     citations = []
     seen: set[int] = set()
     for match in CITATION.finditer(answer):
@@ -359,16 +379,22 @@ def ask(db: Session, item_id: str, question: str, *, history: list[dict] | None 
         total = hours * 3600 + minutes * 60 + seconds if match.group(3) else hours * 60 + minutes
         if total in seen:
             continue
+        if duration and total > float(duration):
+            continue
+        if valid_starts and not any(abs(total - start) <= 5 for start in valid_starts):
+            continue
         seen.add(total)
         citations.append({"seconds": total, "label": match.group(0).strip("[]")})
 
     anchors = []
     if is_article:
-        # §N maps back to the Nth available block of the snapshot.
+        # §N maps back to the Nth cited segment, which carries its real block id.
+        by_position = {int(s.get("start", 0)): s.get("block_id") for s in segments if s.get("block_id")}
         for match in re.finditer(r"\[§(\d{1,4})\]", answer):
             index = int(match.group(1)) - 1
-            if 0 <= index < len(segments):
-                anchors.append({"block_id": f"b{index + 1}", "label": match.group(0).strip("[]")})
+            block_id = by_position.get(index)
+            if block_id:
+                anchors.append({"block_id": block_id, "label": match.group(0).strip("[]")})
 
     return {
         "answer": answer,

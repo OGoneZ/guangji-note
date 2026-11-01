@@ -16,9 +16,32 @@ export interface SysHealth {
   }
 }
 
-/** 详细健康状态：用于设置页 / 启动诊断。后端始终返回 200，按字段判断各项。 */
+interface RuntimeStatus {
+  health?: Record<string, unknown>
+  deploy?: Record<string, unknown>
+}
+
+const loadStatus = async (): Promise<RuntimeStatus> =>
+  (await request.get('/settings/status')) as RuntimeStatus
+
+/** 详细健康状态：用于设置页 / 启动诊断。 */
 export const getSysHealth = async (): Promise<SysHealth> => {
-  return await request.get('/sys_health')
+  const status = await loadStatus()
+  const deploy = (status.deploy ?? {}) as {
+    whisper?: { model_size?: string; transcriber_type?: string }
+    ffmpeg?: { available?: boolean }
+  }
+  return {
+    backend: 'ok',
+    ffmpeg: deploy.ffmpeg?.available === false ? 'missing' : 'ok',
+    db: 'ok',
+    whisper_model: {
+      size: deploy.whisper?.model_size ?? null,
+      type: deploy.whisper?.transcriber_type ?? null,
+      downloaded: true,
+      checked: false,
+    },
+  }
 }
 
 /** 保留旧 systemCheck 函数名（App.tsx 启动时仍调用），返回值同 getSysHealth。 */
@@ -48,6 +71,17 @@ export interface DeployStatus {
 }
 
 export const getDeployStatus = async (): Promise<DeployStatus> => {
-  return await request.get('/deploy_status')
+  const status = await loadStatus()
+  const deploy = (status.deploy ?? {}) as unknown as DeployStatus
+  return {
+    backend: { status: deploy.backend?.status ?? 'ok', port: deploy.backend?.port ?? 8483 },
+    cuda: { available: Boolean(deploy.cuda?.available), version: deploy.cuda?.version ?? null, gpu_name: deploy.cuda?.gpu_name ?? null },
+    whisper: {
+      model_size: deploy.whisper?.model_size ?? '',
+      transcriber_type: deploy.whisper?.transcriber_type ?? '',
+      downloaded: true,
+    },
+    ffmpeg: { available: deploy.ffmpeg?.available !== false },
+  }
 }
 

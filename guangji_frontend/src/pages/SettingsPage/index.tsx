@@ -209,7 +209,7 @@ export default function SettingsPage() {
 
           {storage.data && (
             <p className="mt-4 break-all rounded-md bg-[#f0f4ec] px-3 py-2 text-[11px] text-[#6f7d6a]">
-              归档目录：{storage.data.archive_root}
+              归档目录：{storage.data.archive_label}
             </p>
           )}
 

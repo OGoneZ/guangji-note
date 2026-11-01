@@ -514,6 +514,18 @@ P1 内部按三步交付：先设计系统与空库首页，再服务端收藏�
 | 存储接口暴露绝对路径 | `disk_usage()` 改为 `archive_label`（末两段，如 `guangji-note/archive`），不再返回绝对路径 | pytest 断言响应无 `archive_root`；真实响应为 `guangji-note/archive` |
 | 统一设置仍依赖旧路由 | 新设置页补齐：默认提供商/模型、转写引擎与本地模型下载、添加/更新提供商与模型、平台 Cookie、代理、运行状态与关于；随后删除 `pages/SettingPage/**`、`layouts/SettingLayout.tsx`、`components/Form/modelForm/**`、`components/Form/DownloaderForm/**` 与 `/settings/system/*` 路由 | 全仓库无 `settings/system` 引用；`tsc`/`lint`/`build` 通过；E2E 覆盖新设置区块 |
 
+### 第六轮返工（第七次审计后）
+
+| 审计点 | 处理 | 证据 |
+| --- | --- | --- |
+| 收集弹窗会清空用户输入 | 弹窗只在「打开」时重置；异步默认值仅在表单仍为空（pristine）时套用，用户一旦输入就不再覆盖 | 新增 `scripts/library-e2e/slownet-check.cjs`：把 `/settings/ai` 延迟 4s、`/library/preferences` 延迟 3s，先输入链接/标题/标签，等待后三者仍在 |
+| 设置页与首启引导显示 `undefined` | 前端类型与两处读取改为 `archive_label`；`archived_files/bytes` 现在统计视频与文章资产 | slownet-check 断言设置页出现「归档目录：…」且页面无 `undefined`；首启引导同样无 `undefined` |
+| 全文搜索不含文章正文 | 新增 `index_item_search()`（含磁盘文章快照正文），`reindex_search` 与文章归档成功后都会调用 | pytest `test_article_body_is_searchable`：只有正文存在的短语可被检索 |
+| 问答引用未校验、文章锚点截断 | 时间戳必须落在真实片段（±5s）内且不超过时长；文章 `[§N]` 通过片段携带的真实 `block_id` 映射 | pytest：`[99:00]`/不存在的点被丢弃；锚点必须是快照中的真实 block id |
+| 390px 触控目标不足 | 收集、批量、类型 Tab、卡片星标、筛选触发器统一 `lib-tap`/`lib-tap-square`；Tab 增加最小宽度 | mobile-check 实测：收集 96×44、批量 96×44、Tab 44×48、星标 44×44、筛选 104×44 |
+| 专注模式未收起头部操作 | 进入专注后头部只保留「退出专注（Esc）」，返回/稍后看/星标/删除全部隐藏 | slownet-check 断言头部不含「稍后看/星标/移入回收站」且含「退出专注」 |
+| 旧 API 仍挂载 | 新增 `/settings/status`、`/settings/transcriber`、提供商测试/删除、模型删除等端点；`create_app` 只挂载 `library` 与 `settings`；前端 `system`/`settings` 服务与扩展 `logic/api.ts` 全部改调 `/settings/*` | `grep` 无 `sys_health`/`deploy_status`/`add_provider`/`model_list`/`transcriber_config` 调用；`/sys_check` 作为唯一就绪探针保留在新路由；pytest 175、扩展 typecheck 通过 |
+
 ### 已知限制
 
 - 单用户、无鉴权；暴露到外网前必须加认证。

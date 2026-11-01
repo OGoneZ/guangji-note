@@ -41,92 +41,148 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
+interface AiProvider {
+  id: string
+  name: string
+  logo?: string
+  type: string
+  enabled: boolean
+  configured: boolean
+  base_url?: string
+  models: string[]
+}
+
+interface AiTranscriber {
+  type: string
+  whisper_model_size?: string | null
+  available_types: { value: string, label: string }[]
+  whisper_model_sizes?: string[]
+  mlx_whisper_available?: boolean
+}
+
 export async function getProviders(): Promise<Provider[]> {
-  return request<Provider[]>('/api/get_all_providers')
+  const data = await request<{ providers: AiProvider[] }>('/api/settings/ai')
+  return (data.providers ?? []).map(provider => ({
+    id: provider.id,
+    name: provider.name,
+    logo: provider.logo ?? provider.name,
+    type: provider.type,
+    enabled: provider.enabled ? 1 : 0,
+    base_url: provider.base_url,
+    // Keys are write-only now; the options page shows "已配置" instead of a value.
+    api_key: provider.configured ? '' : '',
+  }))
 }
 
 export async function getModelsByProvider(providerId: string): Promise<Model[]> {
-  return request<Model[]>(`/api/model_enable/${providerId}`)
+  return listAllModels(providerId)
 }
 
 export async function setDownloaderCookie(platform: string, cookie: string): Promise<void> {
-  await request('/api/update_downloader_cookie', {
-    method: 'POST',
-    body: JSON.stringify({ platform, cookie }),
+  await request(`/api/settings/platforms/${platform}`, {
+    method: 'PUT',
+    body: JSON.stringify({ cookie }),
   })
 }
 
 export async function getDownloaderCookie(platform: string): Promise<string | null> {
-  // 后端：未配置时返回 {code:0, msg:'未找到Cookies', data:null}；配置时 data: {platform, cookie}
-  const data = await request<{ platform: string, cookie: string } | null>(
-    `/api/get_downloader_cookie/${platform}`,
-  )
-  return data?.cookie ?? null
+  // Secrets are never echoed; the UI only learns whether a cookie is configured.
+  const rows = await request<{ platform: string, configured: boolean }[]>('/api/settings/platforms')
+  const row = rows.find(entry => entry.platform === platform)
+  return row?.configured ? '' : null
 }
 
 // ---- Provider CRUD ----
 export async function addProvider(payload: ProviderCreatePayload): Promise<string | null> {
-  return request<string | null>('/api/add_provider', {
+  const created = await request<{ id: string }>('/api/settings/providers', {
     method: 'POST',
-    body: JSON.stringify({ logo: 'custom', ...payload }),
+    body: JSON.stringify({
+      name: payload.name,
+      type: payload.type,
+      base_url: payload.base_url,
+      api_key: payload.api_key ?? '',
+      model_name: '',
+    }),
   })
+  return created?.id ?? null
 }
 
 export async function updateProvider(payload: ProviderUpdatePayload): Promise<{ id: string, enabled: number }> {
-  return request<{ id: string, enabled: number }>('/api/update_provider', {
-    method: 'POST',
-    body: JSON.stringify(payload),
+  const updated = await request<{ id: string, configured: boolean }>(`/api/settings/providers/${payload.id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      base_url: payload.base_url,
+      api_key: payload.api_key,
+      enabled: payload.enabled === undefined ? undefined : Boolean(payload.enabled),
+    }),
   })
+  return { id: updated.id, enabled: payload.enabled ?? 1 }
 }
 
 export async function getProviderById(id: string): Promise<Provider> {
-  return request<Provider>(`/api/get_provider_by_id/${id}`)
+  const providers = await getProviders()
+  const found = providers.find(provider => provider.id === id)
+  if (!found) throw new Error('未找到该提供商')
+  return found
 }
 
 export async function connectTest(id: string): Promise<void> {
-  await request('/api/connect_test', {
-    method: 'POST',
-    body: JSON.stringify({ id }),
-  })
+  await request(`/api/settings/providers/${id}/test`, { method: 'POST' })
 }
 
 // ---- Model CRUD ----
 export async function listAllModels(providerId: string): Promise<Model[]> {
-  return request<Model[]>(`/api/model_list/${providerId}`)
+  const data = await request<{ providers: AiProvider[] }>('/api/settings/ai')
+  const provider = (data.providers ?? []).find(entry => entry.id === providerId)
+  return (provider?.models ?? []).map(name => ({ id: name, model_name: name, provider_id: providerId }))
 }
 
 export async function addModel(providerId: string, modelName: string): Promise<void> {
-  await request('/api/models', {
+  await request(`/api/settings/providers/${providerId}/models`, {
     method: 'POST',
-    body: JSON.stringify({ provider_id: providerId, model_name: modelName }),
+    body: JSON.stringify({ model_name: modelName }),
   })
 }
 
 export async function deleteModel(modelId: number | string): Promise<void> {
-  await request(`/api/models/delete/${modelId}`)
+  await request(`/api/settings/models/${modelId}`, { method: 'DELETE' })
 }
 
 // ---- Transcriber ----
 export async function getTranscriberConfig(): Promise<TranscriberConfig> {
-  return request<TranscriberConfig>('/api/transcriber_config')
+  const data = await request<{ transcriber: AiTranscriber }>('/api/settings/ai')
+  const transcriber = data.transcriber
+  return {
+    transcriber_type: transcriber.type as TranscriberType,
+    whisper_model_size: (transcriber.whisper_model_size ?? null) as WhisperModelSize | null,
+    available_types: (transcriber.available_types ?? []) as TranscriberConfig['available_types'],
+    whisper_model_sizes: (transcriber.whisper_model_sizes ?? []) as WhisperModelSize[],
+    mlx_whisper_available: Boolean(transcriber.mlx_whisper_available),
+  }
 }
 
 export async function setTranscriberConfig(transcriberType: TranscriberType, whisperModelSize?: WhisperModelSize): Promise<TranscriberConfig> {
-  return request<TranscriberConfig>('/api/transcriber_config', {
-    method: 'POST',
+  await request('/api/settings/transcriber', {
+    method: 'PUT',
     body: JSON.stringify({
       transcriber_type: transcriberType,
       whisper_model_size: whisperModelSize ?? null,
     }),
   })
+  return getTranscriberConfig()
 }
 
 export async function getTranscriberModelsStatus(): Promise<TranscriberModelsStatus> {
-  return request<TranscriberModelsStatus>('/api/transcriber_models_status')
+  const data = await request<TranscriberModelsStatus & { models?: unknown }>('/api/settings/transcriber/models')
+  return {
+    whisper: data.whisper ?? [],
+    mlx_whisper: data.mlx_whisper ?? [],
+    mlx_available: Boolean(data.mlx_available),
+  }
 }
 
 export async function downloadTranscriberModel(modelSize: WhisperModelSize, transcriberType: TranscriberType = 'fast-whisper'): Promise<void> {
-  await request('/api/transcriber_download', {
+  await request('/api/settings/transcriber/models/download', {
     method: 'POST',
     body: JSON.stringify({ model_size: modelSize, transcriber_type: transcriberType }),
   })
@@ -138,12 +194,13 @@ export async function downloadTranscriberModel(modelSize: WhisperModelSize, tran
 
 // ---- Monitor ----
 export async function getDeployStatus(): Promise<DeployStatus> {
-  return request<DeployStatus>('/api/deploy_status')
+  const data = await request<{ deploy: DeployStatus }>('/api/settings/status')
+  return data.deploy
 }
 
 export async function getSysHealth(): Promise<{ ok: boolean, msg?: string }> {
   try {
-    await request('/api/sys_health')
+    await request('/api/settings/status')
     return { ok: true }
   }
   catch (e) {

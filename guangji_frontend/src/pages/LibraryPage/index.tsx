@@ -340,7 +340,7 @@ export default function LibraryPage() {
               setSelected([])
             }}
             aria-pressed={selectionMode}
-            className={`lib-focus inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] border px-3 py-2 text-[12px] ${
+            className={`lib-focus lib-tap inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] border px-3 py-2 text-[12px] ${
               selectionMode ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-paper text-ink-soft'
             }`}
           >
@@ -350,7 +350,7 @@ export default function LibraryPage() {
           <button
             type="button"
             onClick={() => setCollectOpen(true)}
-            className="lib-focus inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] bg-accent px-3.5 py-2 text-[12px] font-medium text-white hover:bg-accent-strong"
+            className="lib-focus lib-tap inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] bg-accent px-3.5 py-2 text-[12px] font-medium text-white hover:bg-accent-strong"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             收集内容
@@ -491,7 +491,7 @@ export default function LibraryPage() {
                           role="tab"
                           aria-selected={kind === tab.value}
                           onClick={() => updateParams({ kind: tab.value || null })}
-                          className={`lib-focus rounded-md px-3 py-1.5 text-[12px] transition-colors ${
+                          className={`lib-focus lib-tap min-w-[44px] rounded-md px-3 py-1.5 text-[12px] transition-colors ${
                             kind === tab.value
                               ? 'bg-accent-soft font-semibold text-accent'
                               : 'text-muted hover:bg-[#eef1eb]'
@@ -532,7 +532,7 @@ export default function LibraryPage() {
                           onClick={() => updateParams({ layout: option === 'grid' ? null : option })}
                           aria-pressed={layout === option}
                           aria-label={option === 'grid' ? '网格视图' : '列表视图'}
-                          className={`lib-focus grid h-6 w-7 place-items-center rounded ${
+                          className={`lib-focus lib-tap-square grid h-6 w-7 place-items-center rounded ${
                             layout === option ? 'bg-paper text-accent shadow-sm' : 'text-muted'
                           }`}
                         >

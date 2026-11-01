@@ -8,11 +8,12 @@ import {
   createProvider,
   downloadTranscriberModel,
   getAiSettings,
+  saveTranscriberSettings,
   getTranscriberModels,
   patchAiSettings,
   updateProvider,
 } from '@/services/settings'
-import { updateTranscriberConfig } from '@/services/transcriber'
+
 
 const PROVIDER_TYPES = [
   { value: 'openai', label: 'OpenAI 兼容' },
@@ -93,7 +94,7 @@ export default function AiSection() {
 
   const saveTranscriber = useMutation({
     mutationFn: (patch: { transcriber_type?: string; whisper_model_size?: string }) =>
-      updateTranscriberConfig({
+      saveTranscriberSettings({
         transcriber_type: patch.transcriber_type ?? ai?.transcriber.type ?? 'remote-asr',
         whisper_model_size: patch.whisper_model_size ?? ai?.transcriber.whisper_model_size,
       }),

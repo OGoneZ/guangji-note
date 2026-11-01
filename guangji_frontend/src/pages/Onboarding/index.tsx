@@ -71,7 +71,7 @@ export default function Onboarding() {
               {storage.isPending
                 ? '正在检查归档目录…'
                 : storage.data
-                  ? `归档目录已就绪：${storage.data.archive_root}`
+                  ? `归档目录已就绪：${storage.data.archive_label}`
                   : '归档目录当前不可访问；收藏与阅读不受影响，可以稍后在设置里检查。'}
             </p>
           )}

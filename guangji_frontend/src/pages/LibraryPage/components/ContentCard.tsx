@@ -60,7 +60,7 @@ export default function ContentCard({
           onClick={() => onSelect?.(item.id)}
           aria-pressed={selected}
           aria-label={selected ? `取消选择：${item.title}` : `选择：${item.title}`}
-          className={`lib-focus absolute left-2.5 top-2.5 z-10 grid h-8 w-8 place-items-center rounded-md border ${
+          className={`lib-focus lib-tap-square absolute left-2.5 top-2.5 z-10 grid h-8 w-8 place-items-center rounded-md border ${
             selected ? 'border-accent bg-accent text-white' : 'border-line bg-white/90 text-transparent'
           }`}
         >
@@ -72,7 +72,7 @@ export default function ContentCard({
         onClick={() => onToggleStar(item)}
         aria-pressed={item.starred}
         aria-label={item.starred ? `取消星标：${item.title}` : `加入星标：${item.title}`}
-        className={`lib-focus absolute right-2.5 top-2.5 z-10 grid h-9 w-9 place-items-center rounded-md bg-white/85 ${
+        className={`lib-focus lib-tap-square absolute right-2.5 top-2.5 z-10 grid h-9 w-9 place-items-center rounded-md bg-white/85 ${
           item.starred ? 'text-[#b28d43]' : 'text-muted hover:text-ink'
         }`}
       >

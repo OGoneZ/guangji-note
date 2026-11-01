@@ -453,3 +453,64 @@ def test_failed_note_job_keeps_ready_status_when_version_exists(client, monkeypa
     versions = client.get(f"/api/library/items/{item_id}/notes").json()["data"]
     assert len(versions) == 1
     assert client.get(f"/api/library/items/{item_id}/export/note").status_code == 200
+
+
+# --------------------------------------------------------------------------
+# 15. article body is searchable, citations are validated
+# --------------------------------------------------------------------------
+
+def test_article_body_is_searchable(client, monkeypatch):
+    item_id = _item(client, "https://example.com/posts/searchable")
+    monkeypatch.setattr(article_service, "fetch_html", lambda url: (url, ARTICLE_HTML))
+    monkeypatch.setattr(article_service, "download_images", lambda images, iid: {})
+    job = client.post(f"/api/library/items/{item_id}/archive").json()["data"]["job"]
+    job_service.execute_job(job["id"])
+
+    # A phrase that only exists in the article body snapshot.
+    with SessionLocal() as db:
+        library_service.index_item_search(db, item_id)
+        db.commit()
+        ids = library_service.search_ids(db, "未来的自己留下")
+        assert ids is not None and item_id in ids, "文章正文应进入检索索引"
+
+    hits = client.get("/api/library/items", params={"q": "未来的自己留下"}).json()["data"]["items"]
+    assert [item["id"] for item in hits] == [item_id]
+
+
+def test_citations_are_validated_against_transcript(client, monkeypatch, provider):
+    item_id = _item(client, "https://www.bilibili.com/video/BV1u9em63E2q", "引用校验")
+    _seed_transcript(item_id)
+    with SessionLocal() as db:
+        item = db.get(LibraryItem, item_id)
+        item.duration_seconds = 300.0  # shorter than the fabricated citation
+        db.commit()
+
+    monkeypatch.setattr(
+        note_service, "GPTFactory",
+        _fake_gpt("", answer="真的点 [01:05]，越界点 [99:00]，不存在的点 [02:00]。"),
+    )
+    data = client.post(f"/api/library/items/{item_id}/ask", json={"question": "重点是什么"}).json()["data"]
+    seconds = {citation["seconds"] for citation in data["citations"]}
+    assert 65 in seconds, "真实存在的时间点应保留"
+    assert 5940 not in seconds, "超出时长的时间点必须丢弃"
+    assert 120 not in seconds, "转写里没有的时间点必须丢弃"
+
+
+def test_article_anchors_use_real_block_ids(client, monkeypatch, provider):
+    item_id = _item(client, "https://example.com/posts/anchors")
+    monkeypatch.setattr(article_service, "fetch_html", lambda url: (url, ARTICLE_HTML))
+    monkeypatch.setattr(article_service, "download_images", lambda images, iid: {})
+    job = client.post(f"/api/library/items/{item_id}/archive").json()["data"]["job"]
+    job_service.execute_job(job["id"])
+
+    article = client.get(f"/api/library/items/{item_id}/article").json()["data"]
+    real_ids = [block["id"] for block in article["blocks"]]
+
+    monkeypatch.setattr(note_service, "GPTFactory", _fake_gpt("", answer="参见 [§2] 与 [§999]。"))
+    data = client.post(f"/api/library/items/{item_id}/ask", json={"question": "讲什么"}).json()["data"]
+
+    anchors = data["anchors"]
+    assert anchors, "文章回答应给出段落锚点"
+    for anchor in anchors:
+        assert anchor["block_id"] in real_ids, f"锚点必须是真实 block id，得到 {anchor['block_id']}"
+    assert len(anchors) == 1, "不存在的段落号应被丢弃"

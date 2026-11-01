@@ -12,7 +12,7 @@ type Health = 'green' | 'yellow' | 'red' | 'unknown'
 const HEALTH_POLL_MS = 5000
 // 路径不带 /api/，因为 backendBase() 已经把它包进 baseURL 了（同 axios 实例的语义）。
 // 之前写 '/api/sys_health' + base='http://host/api' = 双 /api → 一直 404。
-const SYS_HEALTH_PATH = '/sys_health'
+const SYS_HEALTH_PATH = '/settings/status'
 
 function backendBase(): string {
   // 与 utils/request.ts 的 baseURL 计算保持一致：env 没设走 '/api' 兜底。

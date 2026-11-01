@@ -504,7 +504,9 @@ def storage_info(db: Session = Depends(get_db)):
         usage = storage.disk_usage()
     except OSError as exc:
         return JSONResponse(status_code=503, content={"code": "storage_unavailable", "msg": f"归档目录不可用：{exc}", "data": None})
-    archived = db.execute(select(Asset).where(Asset.kind == "video")).scalars().all()
+    archived = db.execute(
+        select(Asset).where(Asset.kind.in_(("video", "article")))
+    ).scalars().all()
     return R.success(
         data={
             **usage,

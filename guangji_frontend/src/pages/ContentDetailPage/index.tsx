@@ -180,7 +180,7 @@ export default function ContentDetailPage() {
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           返回收藏库
         </button>
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className={`ml-auto flex items-center gap-1.5 ${focus ? 'hidden' : ''}`}>
           <button
             type="button"
             onClick={() => patch.mutate({ later: !item.later })}
@@ -204,7 +204,7 @@ export default function ContentDetailPage() {
             aria-pressed={focus}
             className="lib-focus rounded-[var(--radius-control)] border border-line bg-paper px-3 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
           >
-            {focus ? '退出专注' : '专注模式'}
+            专注模式
           </button>
           <button
             type="button"
@@ -215,6 +215,15 @@ export default function ContentDetailPage() {
             移入回收站
           </button>
         </div>
+        {focus && (
+          <button
+            type="button"
+            onClick={() => setFocus(false)}
+            className="lib-focus ml-auto rounded-[var(--radius-control)] border border-line bg-paper px-3 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
+          >
+            退出专注（Esc）
+          </button>
+        )}
       </header>
 
       <div

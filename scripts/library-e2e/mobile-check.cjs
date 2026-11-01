@@ -9,7 +9,8 @@ const assert = require('node:assert/strict');
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
   const errors = [];
-  page.on('pageerror', e => errors.push(e.message));
+  page.on('response', r => { if (r.status() >= 400) console.log('HTTP', r.status(), r.url().slice(0, 90)); });
+  page.on('pageerror', e => { try { errors.push(JSON.stringify({ m: String(e?.message), s: String(e?.stack || '').slice(0, 300) })); } catch { errors.push('raw'); } });
   const visibleAsides = () =>
     page.locator('aside').evaluateAll(nodes => nodes.filter(n => n.getBoundingClientRect().width > 0).length);
 
@@ -30,6 +31,40 @@ const assert = require('node:assert/strict');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(400);
   assert.equal(await visibleAsides(), 0, '关闭后侧栏应收起');
+
+  // Every primary control must stay >= 44px tall on touch screens.
+  const sizes = await page.evaluate(() => {
+    const pick = (label) => {
+      const nodes = [...document.querySelectorAll('button, a, [role="combobox"]')];
+      const node = nodes.find(n => {
+        const rect = n.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return false;
+        return (n.getAttribute('aria-label') || n.textContent || '').trim().includes(label);
+      });
+      if (!node) return null;
+      const r = node.getBoundingClientRect();
+      return { label, w: Math.round(r.width), h: Math.round(r.height) };
+    };
+    return ['收集内容', '批量整理', '全部', '视频'].map(pick).concat([
+      (() => {
+        const star = document.querySelector('article button[aria-pressed]');
+        if (!star) return null;
+        const r = star.getBoundingClientRect();
+        return { label: 'star', w: Math.round(r.width), h: Math.round(r.height) };
+      })(),
+      (() => {
+        const combo = document.querySelector('[role="combobox"]');
+        if (!combo) return null;
+        const r = combo.getBoundingClientRect();
+        return { label: 'filter', w: Math.round(r.width), h: Math.round(r.height) };
+      })(),
+    ]);
+  });
+  for (const item of sizes) {
+    if (!item) continue;
+    assert.ok(item.h >= 44, `${item.label} 触控高度应 >=44px，实际 ${item.h}px`);
+  }
+  console.log('touch sizes:', sizes.filter(Boolean).map(i => `${i.label}:${i.w}x${i.h}`).join(' '));
 
   const toolbarFits = await page.evaluate(() => {
     const bar = document.querySelector('[aria-label="内容类型"]');
@@ -52,6 +87,7 @@ const assert = require('node:assert/strict');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
   console.log('390px article OK: focus toggle + mobile TOC reachable, no overflow');
+  if (errors.length) console.log('PAGE ERRORS:', errors.slice(0, 3));
   assert.deepEqual(errors, []);
   await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });

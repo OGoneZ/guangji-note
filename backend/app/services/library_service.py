@@ -389,6 +389,49 @@ def _fts_available(db: Session) -> bool:
     return _fts_available._cached
 
 
+def _article_body_text(item_id: str) -> str:
+    """Article snapshots live on disk; the index needs their text too."""
+    try:
+        from app.services import article_service
+
+        article = article_service.load_article(item_id)
+    except Exception:  # noqa: BLE001 - a broken snapshot must not block reindexing
+        return ""
+    if not article:
+        return ""
+    return " ".join(
+        (block.get("text") or "").strip()
+        for block in article.get("blocks") or []
+        if block.get("type") != "image"
+    )[:200_000]
+
+
+def index_item_search(db: Session, item_id: str) -> None:
+    """(Re)build the search row for one item, including article bodies."""
+    if not _fts_available(db):
+        return
+    item = db.get(LibraryItem, item_id)
+    if item is None:
+        return
+    transcript = db.get(Transcript, item_id)
+    body = (transcript.full_text if transcript and transcript.full_text else "") or _article_body_text(item_id)
+    note = " ".join(
+        row.content for row in db.execute(
+            select(NoteVersion).where(NoteVersion.item_id == item_id)
+        ).scalars()
+    )
+    db.execute(text("DELETE FROM library_search WHERE item_id = :item_id"), {"item_id": item_id})
+    db.execute(
+        text(
+            "INSERT INTO library_search(item_id, title, author, body, note) "
+            "VALUES (:item_id, :title, :author, :body, :note)"
+        ),
+        {"item_id": item_id, "title": item.title or "", "author": item.author or "",
+         "body": body, "note": note},
+    )
+    db.flush()
+
+
 def reindex_search(db: Session) -> int:
     """Rebuild the FTS index from source tables.
 
@@ -399,32 +442,11 @@ def reindex_search(db: Session) -> int:
     if not _fts_available(db):
         return 0
     db.execute(text("DELETE FROM library_search"))
-    rows = db.execute(
-        select(
-            LibraryItem.id,
-            LibraryItem.title,
-            LibraryItem.author,
-            func.coalesce(Transcript.full_text, ""),
-            func.coalesce(
-                select(func.group_concat(NoteVersion.content, " "))
-                .where(NoteVersion.item_id == LibraryItem.id)
-                .scalar_subquery(),
-                "",
-            ),
-        )
-        .outerjoin(Transcript, Transcript.item_id == LibraryItem.id)
-    ).all()
-    for item_id, title, author, body, note in rows:
-        db.execute(
-            text(
-                "INSERT INTO library_search(item_id, title, author, body, note) "
-                "VALUES (:item_id, :title, :author, :body, :note)"
-            ),
-            {"item_id": item_id, "title": title or "", "author": author or "",
-             "body": body or "", "note": note or ""},
-        )
+    item_ids = [row[0] for row in db.execute(select(LibraryItem.id)).all()]
+    for item_id in item_ids:
+        index_item_search(db, item_id)
     db.flush()
-    return len(rows)
+    return len(item_ids)
 
 
 def search_ids(db: Session, query: str) -> set[str] | None:

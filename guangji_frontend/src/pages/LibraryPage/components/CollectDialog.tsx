@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Archive, FolderPlus, Link2, Sparkles, Tag } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -69,6 +69,7 @@ export default function CollectDialog({
   const [modelName, setModelName] = useState('')
   const [advanced, setAdvanced] = useState(false)
   const [error, setError] = useState('')
+  const pristineRef = useRef(true)
 
   // "AI available" means a provider WITH a key and at least one model — the
   // built-in provider list alone is not enough.
@@ -84,23 +85,37 @@ export default function CollectDialog({
     return [...new Set(providers.flatMap(provider => provider.models))]
   }, [providers, providerId])
 
+  // Reset only when the dialog opens. Defaults arriving later are applied only
+  // while the form is untouched, so slow requests never erase user input.
   useEffect(() => {
     if (!open) return
+    pristineRef.current = true
     setUrl('')
     setTitle('')
     setTags([])
     setTagDraft('')
     setCollectionId(defaultCollectionId)
-    setArchive(preferences.data?.archive_on_collect ?? true)
-    setNote((preferences.data?.note_on_collect ?? false) && hasAi)
-    setStyle(preferences.data?.note_style ?? '')
+    setArchive(true)
+    setNote(false)
+    setStyle('')
     setQuality('')
-    setProviderId(preferences.data?.note_provider_id || providers[0]?.id || '')
-    setModelName(preferences.data?.note_model_name || '')
+    setProviderId('')
+    setModelName('')
     setAdvanced(false)
     setError('')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, defaultCollectionId, preferences.data, hasAi])
+  }, [open, defaultCollectionId])
+
+  const defaultsReady = Boolean(preferences.data) && aiQuery.isSuccess
+  useEffect(() => {
+    if (!open || !defaultsReady || !pristineRef.current) return
+    setArchive(preferences.data?.archive_on_collect ?? true)
+    setNote((preferences.data?.note_on_collect ?? false) && hasAi)
+    setStyle(preferences.data?.note_style ?? '')
+    setProviderId(preferences.data?.note_provider_id || providers[0]?.id || '')
+    setModelName(preferences.data?.note_model_name || '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, defaultsReady, hasAi, preferences.data, providers])
 
   const mutation = useMutation({
     mutationFn: createItem,
@@ -171,6 +186,7 @@ export default function CollectDialog({
               autoFocus
               value={url}
               onChange={event => {
+                pristineRef.current = false
                 setUrl(event.target.value)
                 setError('')
               }}
@@ -198,7 +214,10 @@ export default function CollectDialog({
             <input
               id="collect-title"
               value={title}
-              onChange={event => setTitle(event.target.value)}
+              onChange={event => {
+                pristineRef.current = false
+                setTitle(event.target.value)
+              }}
               maxLength={500}
               placeholder="留空则先用链接"
               className="lib-focus w-full rounded-[var(--radius-control)] border border-line bg-[#fafcf8] px-3 py-2.5 text-[13px] text-ink placeholder:text-[#a5b0a3]"
@@ -259,6 +278,7 @@ export default function CollectDialog({
                   event.preventDefault()
                   const value = tagDraft.trim().slice(0, 60)
                   if (!value) return
+                  pristineRef.current = false
                   setTags(current => (current.includes(value) ? current : [...current, value]))
                   setTagDraft('')
                 }}

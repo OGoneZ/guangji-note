@@ -142,8 +142,11 @@ const api = async path => (await (await fetch(API + path)).json());
   await page.getByText(/1 处标记/).waitFor({ timeout: 10000 });
   const highlightList = page.locator('ol li');
   assert.equal(await highlightList.count(), 1);
-  await highlightList.first().getByRole('button').first().click();
+  // The list settles one render after creation; click the jump button (not 取消).
+  await page.waitForTimeout(500);
+  await highlightList.first().getByRole('button').first().click({ trial: false, timeout: 10000 });
   await page.waitForTimeout(600);
+  assert.equal(await page.locator('ol li').count(), 1, '跳转不应删除标记');
   console.log('OK highlight created + listed + scrollable');
 
   // article also gets the understanding panel now

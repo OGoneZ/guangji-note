@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Activity } from 'lucide-react'
-import request from '@/utils/request'
+import { getRuntimeStatus } from '@/services/settings'
 
 interface HealthPayload {
   ffmpeg?: boolean
@@ -9,23 +9,9 @@ interface HealthPayload {
 }
 
 export default function StatusSection() {
-  const health = useQuery({
-    queryKey: ['settings', 'health'],
-    queryFn: async () => {
-      const data = (await request.get('/sys_health', { suppressToast: true })) as unknown as HealthPayload
-      return data ?? {}
-    },
-    retry: false,
-  })
-
-  const deploy = useQuery({
-    queryKey: ['settings', 'deploy'],
-    queryFn: async () => {
-      const data = (await request.get('/deploy_status', { suppressToast: true })) as unknown as Record<string, unknown>
-      return data ?? {}
-    },
-    retry: false,
-  })
+  const status = useQuery({ queryKey: ['settings', 'status'], queryFn: getRuntimeStatus, retry: false })
+  const health = { data: status.data?.health as HealthPayload | undefined, isPending: status.isPending, isError: status.isError }
+  const deploy = { data: status.data?.deploy, isError: status.isError }
 
   const version = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'
 

@@ -96,3 +96,18 @@ export const downloadTranscriberModel = (
     { model_size: modelSize, transcriber_type: transcriberType },
     { suppressToast: true }
   )
+
+
+export const saveTranscriberSettings = (payload: {
+  transcriber_type: string
+  whisper_model_size?: string
+}): Promise<{ type: string; whisper_model_size: string }> =>
+  request.put('/settings/transcriber', payload, { suppressToast: true })
+
+export interface RuntimeStatus {
+  health: Record<string, unknown>
+  deploy: Record<string, unknown>
+}
+
+export const getRuntimeStatus = (): Promise<RuntimeStatus> =>
+  request.get('/settings/status', { suppressToast: true })

@@ -101,7 +101,8 @@ export const cancelJob = (jobId: string): Promise<ArchiveJob> =>
   request.post(`/library/jobs/${jobId}/cancel`, undefined, { suppressToast: true })
 
 export const getStorage = (): Promise<{
-  archive_root: string
+  /** Non-identifying label (last two path segments); the absolute path is private. */
+  archive_label: string
   total_bytes: number
   free_bytes: number
   used_bytes: number

@@ -360,6 +360,9 @@ def _archive_article(job_id: str, item_id: str, url: str, platform: str, title: 
         item.source_status = "accessible"
         item.updated_at = utcnow()
         _upsert_asset(db, item_id, "article", published["path"], {"blocks": len(article["blocks"])})
+        from app.services.library_service import index_item_search
+
+        index_item_search(db, item_id)
         job.status = "ready"
         job.stage = "ready"
         job.error_code = ""
