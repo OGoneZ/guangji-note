@@ -52,7 +52,8 @@ class BilibiliDownloader(Downloader, ABC):
         video_url: str,
         output_dir: Union[str, None] = None,
         quality: DownloadQuality = "fast",
-        need_video:Optional[bool]=False
+        need_video:Optional[bool]=False,
+        skip_download: bool = False,
     ) -> AudioDownloadResult:
         if output_dir is None:
             output_dir = get_data_dir()
@@ -81,7 +82,7 @@ class BilibiliDownloader(Downloader, ABC):
             ydl_opts['cookiefile'] = self._cookiefile
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(video_url, download=True)
+            info = ydl.extract_info(video_url, download=not skip_download)
             video_id = info.get("id")
             title = info.get("title")
             duration = info.get("duration", 0)
@@ -153,6 +154,32 @@ class BilibiliDownloader(Downloader, ABC):
             return f"视频文件已删除: {video_path}"
         else:
             return f"视频文件未找到: {video_path}"
+
+    def download_archive(self, video_url: str, output_dir: str) -> str:
+        """Download a complete playable video, including audio, for retention."""
+        os.makedirs(output_dir, exist_ok=True)
+        max_height = int(os.getenv('VIDEO_ARCHIVE_MAX_HEIGHT', '1080'))
+        if max_height <= 0:
+            raise ValueError('VIDEO_ARCHIVE_MAX_HEIGHT must be positive')
+        height = f'[height<={max_height}]'
+        options = {
+            **YDL_RETRY_OPTS,
+            'format': f'bestvideo{height}[vcodec^=avc1][ext=mp4]+bestaudio[ext=m4a]/best{height}[ext=mp4]/bestvideo{height}+bestaudio/best{height}',
+            'outtmpl': os.path.join(output_dir, 'video.%(ext)s'),
+            'merge_output_format': 'mp4',
+            'http_headers': {'Referer': 'https://www.bilibili.com'},
+            'noplaylist': True,
+            'quiet': True,
+            'noprogress': True,
+        }
+        if self._cookiefile:
+            options['cookiefile'] = self._cookiefile
+        with yt_dlp.YoutubeDL(options) as ydl:
+            ydl.extract_info(video_url, download=True)
+        video_path = os.path.join(output_dir, 'video.mp4')
+        if not os.path.isfile(video_path):
+            raise FileNotFoundError(f"归档视频未生成: {video_path}")
+        return video_path
 
     def download_subtitles(self, video_url: str, output_dir: str = None,
                            langs: List[str] = None) -> Optional[TranscriptResult]:

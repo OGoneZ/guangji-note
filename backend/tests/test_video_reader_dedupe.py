@@ -1,3 +1,5 @@
+# pyright: reportAttributeAccessIssue=false
+# 说明：本文件用 types.ModuleType 构造测试桩并动态挂属性，pyright 会误报。
 import importlib.util
 import pathlib
 import re
@@ -79,15 +81,22 @@ def _install_stubs():
 
 
 def _load_video_reader_module():
+    # 桩模块只用于本次加载：加载后必须还原 sys.modules，否则真实的 app.*、
+    # PIL、ffmpeg 会被桩永久替换，导致其它测试模块导入失败。
+    saved = dict(sys.modules)
     _install_stubs()
-    root = pathlib.Path(__file__).resolve().parents[1]
-    module_path = root / "app" / "utils" / "video_reader.py"
-    spec = importlib.util.spec_from_file_location("video_reader", module_path)
-    if spec is None or spec.loader is None:
-        raise ImportError("video_reader module spec not found")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    try:
+        root = pathlib.Path(__file__).resolve().parents[1]
+        module_path = root / "app" / "utils" / "video_reader.py"
+        spec = importlib.util.spec_from_file_location("video_reader", module_path)
+        if spec is None or spec.loader is None:
+            raise ImportError("video_reader module spec not found")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        sys.modules.clear()
+        sys.modules.update(saved)
 
 
 video_reader_module = _load_video_reader_module()

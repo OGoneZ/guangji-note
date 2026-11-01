@@ -1,3 +1,5 @@
+# pyright: reportAttributeAccessIssue=false
+# 说明：本文件用 types.ModuleType 构造测试桩并动态挂属性，pyright 会误报。
 import importlib.util
 import json
 import os
@@ -83,15 +85,28 @@ def _install_stubs():
 
 
 def _load_universal_gpt_class():
+    # 桩模块只用于本次加载：加载后必须还原 sys.modules，否则真实的 app.*
+    # 会被桩永久替换，导致其它测试模块导入失败。
+    saved = {
+        name: module
+        for name, module in list(sys.modules.items())
+        if name == "app" or name.startswith("app.")
+    }
     _install_stubs()
-    root = pathlib.Path(__file__).resolve().parents[1]
-    module_path = root / "app" / "gpt" / "universal_gpt.py"
-    spec = importlib.util.spec_from_file_location("universal_gpt", module_path)
-    if spec is None or spec.loader is None:
-        raise ImportError("universal_gpt module spec not found")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.UniversalGPT
+    try:
+        root = pathlib.Path(__file__).resolve().parents[1]
+        module_path = root / "app" / "gpt" / "universal_gpt.py"
+        spec = importlib.util.spec_from_file_location("universal_gpt", module_path)
+        if spec is None or spec.loader is None:
+            raise ImportError("universal_gpt module spec not found")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.UniversalGPT
+    finally:
+        for name in [n for n in list(sys.modules) if n == "app" or n.startswith("app.")]:
+            if name not in saved:
+                del sys.modules[name]
+        sys.modules.update(saved)
 
 
 UniversalGPT = _load_universal_gpt_class()

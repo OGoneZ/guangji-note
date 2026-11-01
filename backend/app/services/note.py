@@ -27,6 +27,7 @@ from app.models.gpt_model import GPTSource
 from app.models.model_config import ModelConfig
 from app.models.notes_model import AudioDownloadResult, NoteResult
 from app.models.transcriber_model import TranscriptResult, TranscriptSegment
+from app.services.transcript_policy import resolve_transcript, validate_cache
 from app.services.constant import SUPPORT_PLATFORM_MAP
 from app.services.provider import ProviderService
 from app.transcriber.base import Transcriber
@@ -78,6 +79,14 @@ class NoteGenerator:
 
 
     # ---------------- 公有方法 ----------------
+
+    def _asr_first(self):
+        # The remote ASR is a fallback engine, not a subtitle policy override.
+        return os.getenv("ASR_FIRST", "false").lower() == "true"
+
+    def _validate_transcript_cache(self, data):
+        validate_cache(data, asr_first=self._asr_first(), require_timestamps=(
+            os.getenv("REMOTE_ASR_TIMESTAMPS", "false").lower() == "true"))
 
     def generate(
         self,
@@ -133,41 +142,14 @@ class NoteGenerator:
             audio_cache_file = NOTE_OUTPUT_DIR / f"{task_id}_audio.json"
             transcript_cache_file = NOTE_OUTPUT_DIR / f"{task_id}_transcript.json"
             markdown_cache_file = NOTE_OUTPUT_DIR / f"{task_id}_markdown.md"
-            # 1. 获取字幕/转写：优先缓存 → 平台字幕 → 音频转写
-            transcript = None
-
-            # 尝试读取缓存
-            if transcript_cache_file.exists():
-                logger.info(f"检测到转写缓存 ({transcript_cache_file})，尝试读取")
-                try:
-                    data = json.loads(transcript_cache_file.read_text(encoding="utf-8"))
-                    segments = [TranscriptSegment(**seg) for seg in data.get("segments", [])]
-                    transcript = TranscriptResult(
-                        language=data.get("language"),
-                        full_text=data["full_text"],
-                        segments=segments,
-                    )
-                    logger.info(f"已从缓存加载转写结果，共 {len(segments)} 段")
-                except Exception as e:
-                    logger.warning(f"加载转写缓存失败: {e}")
-
-            # 缓存没有，尝试获取平台字幕
-            if transcript is None:
-                logger.info("尝试获取平台字幕（优先于音频下载）...")
-                try:
-                    transcript = downloader.download_subtitles(video_url)
-                    if transcript and transcript.segments:
-                        logger.info(f"成功获取平台字幕，共 {len(transcript.segments)} 段")
-                        transcript_cache_file.write_text(
-                            json.dumps(asdict(transcript), ensure_ascii=False, indent=2),
-                            encoding="utf-8",
-                        )
-                    else:
-                        transcript = None
-                        logger.info("平台无可用字幕，将下载音频后转写")
-                except Exception as e:
-                    logger.warning(f"获取平台字幕失败: {e}，将下载音频后转写")
-                    transcript = None
+            # Check platform subtitles before downloading audio. An ASR cache
+            # may be reused only after platform subtitles are unavailable.
+            transcript = resolve_transcript(
+                transcript_cache_file,
+                lambda: downloader.download_subtitles(video_url),
+                asr_first=self._asr_first(),
+                require_timestamps=os.getenv("REMOTE_ASR_TIMESTAMPS", "false").lower() == "true",
+            )
 
             # 2. 下载音频/视频
             # 有字幕时只提取元信息，不下载音视频文件（除非需要截图/视频理解）
@@ -197,7 +179,16 @@ class NoteGenerator:
                     transcript_cache_file=transcript_cache_file,
                     status_phase=TaskStatus.TRANSCRIBING,
                     task_id=task_id,
+                    subtitles_checked=True,
                 )
+
+            # A whole-file boundary does not support precise sentence links or
+            # subtitle-driven screenshots. Keep visual understanding available.
+            transcript_meta = transcript.raw if isinstance(transcript.raw, dict) else {}
+            if transcript_meta.get("_guangji", {}).get("timestamps_available") is False:
+                link = False
+                screenshot = False
+                _format = [f for f in (_format or []) if f not in ("link", "screenshot")]
 
             # 3. GPT 总结
             markdown = self._summarize_text(
@@ -473,59 +464,17 @@ class NoteGenerator:
 
 
     def _get_transcript(
-        self,
-        downloader: Downloader,
-        video_url: str,
-        audio_file: str,
-        transcript_cache_file: Path,
-        status_phase: TaskStatus,
-        task_id: Optional[str] = None,
+        self, downloader: Downloader, video_url: str, audio_file: str,
+        transcript_cache_file: Path, status_phase: TaskStatus,
+        task_id: Optional[str] = None, subtitles_checked: bool = False,
     ) -> TranscriptResult | None:
-        """
-        优先获取平台字幕，没有则 fallback 到音频转写
-
-        :param downloader: 下载器实例
-        :param video_url: 视频链接
-        :param audio_file: 音频文件路径（用于 fallback 转写）
-        :param transcript_cache_file: 缓存文件路径
-        :param status_phase: 状态枚举
-        :param task_id: 任务 ID
-        :return: TranscriptResult 对象
-        """
         self._update_status(task_id, status_phase)
-
-        # 已有缓存，直接返回
-        if transcript_cache_file.exists():
-            logger.info(f"检测到转写缓存 ({transcript_cache_file})，尝试读取")
-            try:
-                data = json.loads(transcript_cache_file.read_text(encoding="utf-8"))
-                segments = [TranscriptSegment(**seg) for seg in data.get("segments", [])]
-                return TranscriptResult(language=data.get("language"), full_text=data["full_text"], segments=segments)
-            except Exception as e:
-                logger.warning(f"加载转写缓存失败，将重新获取：{e}")
-
-        # 1. 先尝试获取平台字幕
-        logger.info("尝试获取平台字幕...")
-        try:
-            transcript = downloader.download_subtitles(video_url)
-            if transcript and transcript.segments:
-                logger.info(f"成功获取平台字幕，共 {len(transcript.segments)} 段")
-                # 缓存结果
-                transcript_cache_file.write_text(
-                    json.dumps(asdict(transcript), ensure_ascii=False, indent=2),
-                    encoding="utf-8"
-                )
-                return transcript
-            else:
-                logger.info("平台无可用字幕，将使用音频转写")
-        except Exception as e:
-            logger.warning(f"获取平台字幕失败: {e}，将使用音频转写")
-
-        # 2. Fallback 到音频转写
-        return self._transcribe_audio(
-            audio_file=audio_file,
-            transcript_cache_file=transcript_cache_file,
-            status_phase=status_phase,
+        return resolve_transcript(
+            transcript_cache_file,
+            None if subtitles_checked else lambda: downloader.download_subtitles(video_url),
+            lambda: self._transcribe_audio(audio_file, transcript_cache_file, status_phase),
+            asr_first=self._asr_first(),
+            require_timestamps=os.getenv("REMOTE_ASR_TIMESTAMPS", "false").lower() == "true",
         )
 
     def _transcribe_audio(
@@ -551,8 +500,9 @@ class NoteGenerator:
             logger.info(f"检测到转写缓存 ({transcript_cache_file})，尝试读取")
             try:
                 data = json.loads(transcript_cache_file.read_text(encoding="utf-8"))
+                self._validate_transcript_cache(data)
                 segments = [TranscriptSegment(**seg) for seg in data.get("segments", [])]
-                return TranscriptResult(language=data["language"], full_text=data["full_text"], segments=segments)
+                return TranscriptResult(language=data["language"], full_text=data["full_text"], segments=segments, raw=data.get("raw"))
             except Exception as e:
                 logger.warning(f"加载转写缓存失败，将重新转写：{e}")
 

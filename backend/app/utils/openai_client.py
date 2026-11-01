@@ -23,6 +23,7 @@ def build_openai_client(
     *,
     key_label: str = "API Key",
     timeout: Optional[float] = None,
+    trust_env: bool = True,
 ) -> OpenAI:
     """构造 OpenAI 客户端。api_key 为空直接抛清晰错误；代理已配置则注入。
 
@@ -35,11 +36,12 @@ def build_openai_client(
     if timeout is not None:
         kwargs["timeout"] = timeout
 
-    proxy_url = ProxyConfigManager().get_proxy_url()
-    if proxy_url:
+    proxy_url = ProxyConfigManager().get_proxy_url() if trust_env else None
+    if proxy_url or not trust_env:
         # 延迟 import httpx：仅在确实要走代理时才需要
         import httpx
-        kwargs["http_client"] = httpx.Client(proxy=proxy_url, timeout=timeout or 600.0)
-        logger.info(f"OpenAI 客户端走代理: {proxy_url}")
+        kwargs["http_client"] = httpx.Client(proxy=proxy_url, trust_env=trust_env, timeout=timeout or 600.0)
+        if proxy_url:
+            logger.info(f"OpenAI 客户端走代理: {proxy_url}")
 
     return OpenAI(**kwargs)

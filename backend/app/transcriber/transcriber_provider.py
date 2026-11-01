@@ -17,6 +17,7 @@ class TranscriberType(str, Enum):
     BCUT = "bcut"
     KUAISHOU = "kuaishou"
     GROQ = "groq"
+    REMOTE_ASR = "remote-asr"
 
 # 在 Apple 平台尝试导入 MLX Whisper（不再依赖环境变量，支持前端动态切换）
 MLX_WHISPER_AVAILABLE = False
@@ -37,6 +38,7 @@ _transcribers = {
     TranscriberType.BCUT: None,
     TranscriberType.KUAISHOU: None,
     TranscriberType.GROQ: None,
+    TranscriberType.REMOTE_ASR: None,
 }
 
 # Cache instances together with their constructor configuration. The
@@ -106,6 +108,15 @@ def get_transcriber(transcriber_type="fast-whisper", model_size=None, device="cu
     # The explicit value normally comes from the persisted frontend setting and
     # must take precedence over Docker's startup default.
     whisper_model_size = model_size or os.environ.get("WHISPER_MODEL_SIZE", "base")
+
+    if transcriber_enum == TranscriberType.REMOTE_ASR:
+        from app.transcriber.remote_asr import RemoteASRTranscriber
+        return _init_transcriber(
+            TranscriberType.REMOTE_ASR, RemoteASRTranscriber,
+            url=os.getenv("REMOTE_ASR_URL", ""),
+            timeout=float(os.getenv("REMOTE_ASR_TIMEOUT", "1800")),
+            trust_env=os.getenv("REMOTE_ASR_TRUST_ENV", "true").lower() == "true",
+        )
 
     if transcriber_enum == TranscriberType.FAST_WHISPER:
         return get_whisper_transcriber(whisper_model_size, device=device)

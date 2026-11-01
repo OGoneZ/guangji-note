@@ -2,7 +2,6 @@ import importlib.util
 import pathlib
 import unittest
 
-
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODULE_PATH = ROOT / "app" / "utils" / "note_helper.py"
 spec = importlib.util.spec_from_file_location("note_helper", MODULE_PATH)
@@ -13,6 +12,14 @@ spec.loader.exec_module(note_helper)
 
 
 class TestNoteHelper(unittest.TestCase):
+    def test_bilibili_timestamp_uses_query_and_consumes_marker(self):
+        result = note_helper.replace_content_markers("## 核心 *Content-[01:05]*", "BV1xx411c7mD")
+        self.assertEqual(result, "## 核心 [原片 @ 01:05](https://www.bilibili.com/video/BV1xx411c7mD?t=65)")
+
+    def test_bilibili_part_timestamp_preserves_part(self):
+        result = note_helper.replace_content_markers("Content-01:05", "BV1xx411c7mD_p2")
+        self.assertIn("?p=2&t=65", result)
+
     def test_prepend_source_link_adds_header_at_top(self):
         source_url = "https://www.bilibili.com/video/BV1xx411c7mD"
         markdown = "## 标题\n\n内容"

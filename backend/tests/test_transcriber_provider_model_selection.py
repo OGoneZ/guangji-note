@@ -44,8 +44,8 @@ def _load_provider(monkeypatch):
     _stub(monkeypatch, "app.utils.logger", get_logger=lambda _name: _Logger())
 
     spec = importlib.util.spec_from_file_location("transcriber_provider_under_test", MODULE_PATH)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
 
@@ -74,3 +74,20 @@ def test_switching_whisper_models_rebuilds_the_cached_instance(monkeypatch):
 
     assert turbo is not base
     assert turbo.model_size == "large-v3-turbo"
+
+
+def test_remote_asr_selection_passes_endpoint_without_loading_whisper(monkeypatch):
+    provider = _load_provider(monkeypatch)
+
+    class Remote:
+        def __init__(self, **kwargs):
+            self.config = kwargs
+
+    _stub(monkeypatch, "app.transcriber.remote_asr", RemoteASRTranscriber=Remote)
+    monkeypatch.setenv("REMOTE_ASR_URL", "https://asr.example/v1/audio/transcriptions")
+    monkeypatch.setenv("REMOTE_ASR_TRUST_ENV", "false")
+    result = provider.get_transcriber("remote-asr")
+    assert isinstance(result, Remote)
+    assert result.config["url"] == "https://asr.example/v1/audio/transcriptions"
+    assert result.config["trust_env"] is False
+    assert provider._transcribers[provider.TranscriberType.FAST_WHISPER] is None

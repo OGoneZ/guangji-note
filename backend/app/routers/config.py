@@ -49,6 +49,7 @@ class TranscriberConfigRequest(BaseModel):
 
 
 AVAILABLE_TRANSCRIBER_TYPES = [
+    {"value": "remote-asr", "label": "自部署 ASR（远程）"},
     {"value": "fast-whisper", "label": "Faster Whisper（本地）"},
     {"value": "bcut", "label": "必剪（在线）"},
     {"value": "kuaishou", "label": "快手（在线）"},
