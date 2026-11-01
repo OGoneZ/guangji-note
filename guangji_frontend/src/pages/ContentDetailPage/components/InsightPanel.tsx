@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookOpen, ListOrdered, Loader2, MessageCircle, ScrollText, Sparkles } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
@@ -19,6 +19,7 @@ import {
 type Tab = 'note' | 'transcript' | 'chapters' | 'ask'
 
 interface InsightPanelProps {
+  layout?: 'reader' | 'sidebar'
   item: ContentItemDetail
   onSeek: (seconds: number) => void
   onJumpBlock?: (blockId: string) => void
@@ -36,9 +37,21 @@ function clock(seconds: number): string {
 
 const PENDING = ['queued', 'running']
 
-export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanelProps) {
+export default function InsightPanel({
+  item,
+  onSeek,
+  onJumpBlock,
+  layout = 'sidebar',
+}: InsightPanelProps) {
   const queryClient = useQueryClient()
   const [tab, setTab] = useState<Tab>('note')
+  const panelId = useId()
+  const changeTab = (next: Tab) => {
+    setTab(next)
+    if (layout === 'reader') {
+      document.getElementById('content-reading')?.scrollIntoView({ block: 'start' })
+    }
+  }
   const [versionId, setVersionId] = useState('')
   const [question, setQuestion] = useState('')
   const [exchange, setExchange] = useState<{ role: 'user' | 'assistant'; content: string }[]>([])
@@ -129,46 +142,99 @@ export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanel
   ]
 
   return (
-    <section className="flex h-full flex-col">
-      <div className="flex items-center justify-between">
-        <h2 className="text-[14px] font-semibold text-ink">理解这份内容</h2>
-        <Sparkles className="h-4 w-4 text-muted" aria-hidden="true" />
-      </div>
+    <section
+      className={layout === 'reader' ? 'min-w-0' : 'flex h-full min-h-0 min-w-0 flex-col'}
+      aria-label="内容阅读区"
+    >
+      <div
+        className={
+          layout === 'reader' ? 'detail-reading-tabs bg-paper sticky z-[5] py-5' : 'shrink-0'
+        }
+      >
+        <div className="flex items-center justify-between">
+          <h2 className="text-ink text-[16px] font-semibold">
+            {layout === 'reader' ? '笔记与原文' : '理解这份内容'}
+          </h2>
+          <Sparkles className="text-muted h-4 w-4" aria-hidden="true" />
+        </div>
 
-      <div className="mt-4 flex gap-1 border-b border-line pb-2" role="tablist" aria-label="内容理解">
-        {tabs.map(entry => {
-          const Icon = entry.icon
-          const active = tab === entry.id
-          return (
-            <button
-              key={entry.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => setTab(entry.id)}
-              className={`lib-focus inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] ${
-                active ? 'bg-accent-soft font-semibold text-accent' : 'text-muted hover:bg-[#eef1eb]'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-              {entry.label}
-            </button>
-          )
-        })}
+        <div
+          className="border-line mt-4 flex flex-wrap gap-1 border-b pb-2"
+          role="tablist"
+          aria-label="内容理解"
+        >
+          {tabs.map(entry => {
+            const Icon = entry.icon
+            const active = tab === entry.id
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                role="tab"
+                id={`${panelId}-${entry.id}`}
+                aria-controls={panelId}
+                aria-selected={active}
+                tabIndex={active ? 0 : -1}
+                onClick={() => changeTab(entry.id)}
+                onKeyDown={event => {
+                  const index = tabs.findIndex(candidate => candidate.id === entry.id)
+                  const next =
+                    event.key === 'ArrowRight'
+                      ? (index + 1) % tabs.length
+                      : event.key === 'ArrowLeft'
+                        ? (index + tabs.length - 1) % tabs.length
+                        : event.key === 'Home'
+                          ? 0
+                          : event.key === 'End'
+                            ? tabs.length - 1
+                            : -1
+                  if (next < 0) return
+                  event.preventDefault()
+                  changeTab(tabs[next].id)
+                  document
+                    .getElementById(`${panelId}-${tabs[next].id}`)
+                    ?.focus({ preventScroll: true })
+                }}
+                className={`lib-focus inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-[13px] ${
+                  active
+                    ? 'bg-accent-soft text-accent font-semibold'
+                    : 'text-muted hover:bg-[#eef1eb]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                {entry.label}
+              </button>
+            )
+          })}
+        </div>
       </div>
-
-      <div className="lib-scroll mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
+      <div
+        id={panelId}
+        role="tabpanel"
+        aria-labelledby={`${panelId}-${tab}`}
+        tabIndex={0}
+        className={
+          layout === 'reader'
+            ? 'lib-reading-body mx-auto w-full max-w-[880px] pt-5'
+            : 'lib-reading-body lib-scroll mt-4 min-h-0 min-w-0 flex-1 overflow-y-auto pr-2'
+        }
+      >
         {tab === 'note' && (
           <div>
             {notePending && (
-              <p className="mb-3 inline-flex items-center gap-1.5 text-[11px] text-info">
-                <Loader2 className="h-3 w-3 animate-spin" /> 正在生成笔记…
+              <p className="text-info mb-3 inline-flex items-center gap-1.5 text-[11px]">
+                <Loader2 className="h-3 w-3 animate-spin" />{' '}
+                {item.note_status === 'queued'
+                  ? item.kind === 'video' && item.transcript_status !== 'ready'
+                    ? '等待转写完成后生成笔记…'
+                    : '笔记已排队，等待开始…'
+                  : '正在生成笔记…'}
               </p>
             )}
 
             {versions.length === 0 && !notePending && (
               <div>
-                <p className="text-[12px] leading-relaxed text-muted">
+                <p className="text-muted text-[12px] leading-relaxed">
                   {item.note_status === 'failed'
                     ? '上次生成没有成功。笔记失败不影响收藏与本地归档，可以单独重试。'
                     : '还没有笔记。笔记基于转写生成，不影响收藏本身。'}
@@ -177,7 +243,7 @@ export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanel
                   type="button"
                   onClick={() => noteMutation.mutate()}
                   disabled={noteMutation.isPending}
-                  className="lib-focus mt-3 inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-accent px-3 py-1.5 text-[12px] font-medium text-white hover:bg-accent-strong disabled:opacity-60"
+                  className="lib-focus bg-accent hover:bg-accent-strong mt-3 inline-flex items-center gap-1.5 rounded-[var(--radius-control)] px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-60"
                 >
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   {item.note_status === 'failed' ? '重试生成笔记' : '生成笔记'}
@@ -187,7 +253,7 @@ export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanel
 
             {versions.length > 0 && (
               <>
-                <div className="mb-3 flex flex-wrap items-center gap-2 text-[10px] text-muted">
+                <div className="text-muted mb-3 flex flex-wrap items-center gap-2 text-[10px]">
                   <div className="w-[190px]">
                     <LibrarySelect
                       variant="filter"
@@ -206,16 +272,27 @@ export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanel
                     type="button"
                     onClick={() => noteMutation.mutate()}
                     disabled={noteMutation.isPending}
-                    className="lib-focus ml-auto rounded border border-line px-2 py-1 text-[10px] text-ink-soft hover:bg-accent-soft"
+                    className="lib-focus border-line text-ink-soft hover:bg-accent-soft ml-auto rounded border px-2 py-1 text-[10px]"
                   >
                     生成新版本
                   </button>
                 </div>
-                <div className="prose-note text-[13px] leading-relaxed text-ink-soft">
+                <div className="prose-note text-ink-soft text-[16px] leading-[1.9]">
                   {noteQuery.data ? (
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{noteQuery.data.content}</ReactMarkdown>
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        table: ({ children }) => (
+                          <div className="lib-table-scroll lib-scroll">
+                            <table>{children}</table>
+                          </div>
+                        ),
+                      }}
+                    >
+                      {noteQuery.data.content}
+                    </ReactMarkdown>
                   ) : (
-                    <Loader2 className="h-4 w-4 animate-spin text-muted" />
+                    <Loader2 className="text-muted h-4 w-4 animate-spin" />
                   )}
                 </div>
               </>
@@ -225,9 +302,9 @@ export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanel
 
         {tab === 'chapters' && (
           <div>
-            {chaptersQuery.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted" />}
+            {chaptersQuery.isPending && <Loader2 className="text-muted h-4 w-4 animate-spin" />}
             {chaptersQuery.data?.length === 0 && (
-              <p className="text-[12px] leading-relaxed text-muted">
+              <p className="text-muted text-[12px] leading-relaxed">
                 还没有可跳转的章节。章节来自带时间戳的转写，没有可靠时间戳时不会显示。
               </p>
             )}
@@ -237,12 +314,12 @@ export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanel
                   key={`${chapter.start}-${chapter.title}`}
                   type="button"
                   onClick={() => onSeek(chapter.start)}
-                  className="lib-focus flex gap-2.5 border-b border-line py-2.5 text-left text-[12px] leading-relaxed text-ink-soft hover:bg-accent-soft"
+                  className="lib-focus border-line text-ink-soft hover:bg-accent-soft flex min-w-0 gap-4 border-b py-3 text-left text-[15px] leading-relaxed"
                 >
-                  <span className="shrink-0 pt-0.5 text-[10px] tabular-nums text-accent">
+                  <span className="text-accent shrink-0 pt-0.5 text-[10px] tabular-nums">
                     {clock(chapter.start)}
                   </span>
-                  <span className="line-clamp-2">{chapter.title}</span>
+                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{chapter.title}</span>
                 </button>
               ))}
             </div>
@@ -251,18 +328,18 @@ export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanel
 
         {tab === 'transcript' && (
           <div>
-            {transcriptQuery.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted" />}
+            {transcriptQuery.isPending && <Loader2 className="text-muted h-4 w-4 animate-spin" />}
 
             {transcriptQuery.isError && (
               <div>
-                <p className="text-[12px] leading-relaxed text-muted">
+                <p className="text-muted text-[12px] leading-relaxed">
                   还没有可用的逐字稿。优先使用平台字幕，没有字幕时会从本地归档音轨转写。
                 </p>
                 <button
                   type="button"
                   onClick={() => transcriptMutation.mutate()}
                   disabled={transcriptMutation.isPending || transcriptPending}
-                  className="lib-focus mt-3 rounded-[var(--radius-control)] bg-accent px-3 py-1.5 text-[12px] font-medium text-white hover:bg-accent-strong disabled:opacity-60"
+                  className="lib-focus bg-accent hover:bg-accent-strong mt-3 rounded-[var(--radius-control)] px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-60"
                 >
                   {transcriptPending ? '正在转写…' : '生成逐字稿'}
                 </button>
@@ -271,23 +348,32 @@ export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanel
 
             {transcriptQuery.data && (
               <>
-                <p className="mb-2 text-[10px] text-muted">
+                <p className="text-muted mb-2 text-[10px]">
                   来源：{transcriptQuery.data.source}
-                  {transcriptQuery.data.timestamps_trusted ? ' · 时间戳可用于跳转' : ' · 这个来源没有可靠时间戳'}
+                  {transcriptQuery.data.timestamps_trusted
+                    ? ' · 时间戳可用于跳转'
+                    : ' · 这个来源没有可靠时间戳'}
                 </p>
-                <div className="flex flex-col">
+                <div className="flex min-w-0 flex-col">
+                  {segments.length === 0 && (
+                    <p className="text-[16px] leading-[1.9] whitespace-pre-wrap">
+                      {transcriptQuery.data.full_text}
+                    </p>
+                  )}
                   {segments.map((segment, index) => (
                     <button
                       key={`${segment.start}-${index}`}
                       type="button"
                       disabled={!transcriptQuery.data?.timestamps_trusted}
                       onClick={() => onSeek(segment.start)}
-                      className="lib-focus flex gap-2.5 border-b border-line py-2 text-left text-[12px] leading-relaxed text-ink-soft enabled:hover:bg-accent-soft disabled:cursor-default"
+                      className="lib-focus border-line text-ink-soft enabled:hover:bg-accent-soft flex min-w-0 gap-4 border-b py-3 text-left text-[16px] leading-[1.9] disabled:cursor-default"
                     >
-                      <span className="shrink-0 pt-0.5 text-[10px] tabular-nums text-accent">
+                      <span className="text-accent shrink-0 pt-0.5 text-[10px] tabular-nums">
                         {clock(segment.start)}
                       </span>
-                      <span>{segment.text}</span>
+                      <span className="min-w-0 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap">
+                        {segment.text}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -298,7 +384,7 @@ export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanel
 
         {tab === 'ask' && (
           <div>
-            <p className="text-[11px] leading-relaxed text-muted">
+            <p className="text-muted text-[11px] leading-relaxed">
               回答只依据这份内容的逐字稿，并标注可跳转的时间点。
             </p>
 
@@ -308,15 +394,15 @@ export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanel
                   key={index}
                   className={
                     message.role === 'user'
-                      ? 'self-end rounded-lg bg-accent-soft px-3 py-2 text-[12px] text-ink'
-                      : 'self-start rounded-lg bg-[#f6f7f3] px-3 py-2 text-[12px] leading-relaxed text-ink-soft'
+                      ? 'bg-accent-soft text-ink max-w-full self-end rounded-lg px-3 py-2 text-[12px] whitespace-pre-wrap'
+                      : 'text-ink-soft max-w-full self-start rounded-lg bg-[#f6f7f3] px-3 py-2 text-[12px] leading-relaxed whitespace-pre-wrap'
                   }
                 >
                   {message.content}
                 </div>
               ))}
               {askMutation.isPending && (
-                <span className="inline-flex items-center gap-1.5 text-[11px] text-muted">
+                <span className="text-muted inline-flex items-center gap-1.5 text-[11px]">
                   <Loader2 className="h-3 w-3 animate-spin" /> 正在回答…
                 </span>
               )}
@@ -329,7 +415,7 @@ export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanel
                     key={`t-${citation.seconds}`}
                     type="button"
                     onClick={() => onSeek(citation.seconds)}
-                    className="lib-focus rounded bg-accent-wash px-1.5 py-0.5 text-[10px] tabular-nums text-accent hover:bg-accent-soft"
+                    className="lib-focus bg-accent-wash text-accent hover:bg-accent-soft rounded px-1.5 py-0.5 text-[10px] tabular-nums"
                   >
                     {citation.label}
                   </button>
@@ -339,7 +425,7 @@ export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanel
                     key={`b-${anchor.block_id}`}
                     type="button"
                     onClick={() => onJumpBlock?.(anchor.block_id)}
-                    className="lib-focus rounded bg-accent-wash px-1.5 py-0.5 text-[10px] text-accent hover:bg-accent-soft"
+                    className="lib-focus bg-accent-wash text-accent hover:bg-accent-soft rounded px-1.5 py-0.5 text-[10px]"
                   >
                     {anchor.label} 段落
                   </button>
@@ -366,12 +452,12 @@ export default function InsightPanel({ item, onSeek, onJumpBlock }: InsightPanel
                 placeholder="这份内容的重点是什么？"
                 aria-label="关于这份内容的问题"
                 maxLength={500}
-                className="lib-focus min-w-0 flex-1 rounded-[var(--radius-control)] border border-line bg-[#fafcf8] px-2.5 py-2 text-[12px]"
+                className="lib-focus border-line min-w-0 flex-1 rounded-[var(--radius-control)] border bg-[#fafcf8] px-2.5 py-2 text-[12px]"
               />
               <button
                 type="submit"
                 disabled={askMutation.isPending}
-                className="lib-focus rounded-[var(--radius-control)] bg-accent px-3 py-2 text-[12px] font-medium text-white hover:bg-accent-strong disabled:opacity-60"
+                className="lib-focus bg-accent hover:bg-accent-strong rounded-[var(--radius-control)] px-3 py-2 text-[12px] font-medium text-white disabled:opacity-60"
               >
                 提问
               </button>

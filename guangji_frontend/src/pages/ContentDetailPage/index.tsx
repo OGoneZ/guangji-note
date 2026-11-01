@@ -1,12 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Archive, ArrowLeft, ExternalLink, Loader2, Star, Trash2 } from 'lucide-react'
+import {
+  Archive,
+  ArrowLeft,
+  ChevronDown,
+  ExternalLink,
+  Loader2,
+  PenLine,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-react'
+import * as Dialog from '@radix-ui/react-dialog'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import CoverArt from '@/pages/LibraryPage/components/CoverArt'
 import VideoWorkspace, { type LibraryAsset } from './components/VideoWorkspace'
 import ArticleReader from './components/ArticleReader'
 import InsightPanel from './components/InsightPanel'
+import ProcessingPanel from './components/ProcessingPanel'
 import { useViewPreferences } from '@/hooks/useViewPreferences'
 import { ArchiveBadge, NoteBadge } from '@/pages/LibraryPage/components/StatusBadge'
 import {
@@ -39,14 +51,20 @@ export default function ContentDetailPage() {
   const queryClient = useQueryClient()
   const [tagDraft, setTagDraft] = useState('')
   const [note, setNote] = useState('')
-  const [noteLoaded, setNoteLoaded] = useState(false)
+  const [noteLoadedFor, setNoteLoadedFor] = useState('')
   const [focus, setFocus] = useState(false)
+  const [thoughtsOpen, setThoughtsOpen] = useState(false)
+  const detailRef = useRef<HTMLDivElement>(null)
+  const toolbarRef = useRef<HTMLElement>(null)
   const seekRef = useRef<((seconds: number) => void) | null>(null)
   const registerSeek = useCallback((seek: (seconds: number) => void) => {
     seekRef.current = seek
   }, [])
   const seekTo = useCallback((seconds: number) => {
     seekRef.current?.(seconds)
+    document
+      .getElementById('content-player')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }, [])
 
   const itemQuery = useQuery({
@@ -58,7 +76,10 @@ export default function ContentDetailPage() {
       if (!query.state.data) return false
       const { archive_status, transcript_status, note_status } = query.state.data
       const pending = (value: string) => ['queued', 'running'].includes(value)
-      return pending(archive_status) || pending(transcript_status) || pending(note_status) || archive_status === 'verifying'
+      return pending(archive_status) ||
+        pending(transcript_status) ||
+        pending(note_status) ||
+        archive_status === 'verifying'
         ? 2500
         : false
     },
@@ -78,20 +99,56 @@ export default function ContentDetailPage() {
   })
   const hasNote = (notesQuery.data?.length ?? 0) > 0
 
+  // Job status and job results live in separate caches. Refresh both on completion.
+  const archiveStatus = itemQuery.data?.archive_status
+  const transcriptStatus = itemQuery.data?.transcript_status
+  const noteStatus = itemQuery.data?.note_status
+  useEffect(() => {
+    if (archiveStatus === 'ready' || transcriptStatus === 'ready') {
+      queryClient.invalidateQueries({ queryKey: ['library', 'assets', id] })
+    }
+    if (archiveStatus === 'ready') {
+      queryClient.invalidateQueries({ queryKey: ['library', 'article', id] })
+    }
+    if (transcriptStatus === 'ready') {
+      queryClient.invalidateQueries({ queryKey: ['library', 'transcript', id] })
+      queryClient.invalidateQueries({ queryKey: ['library', 'chapters', id] })
+    }
+    if (noteStatus === 'ready') {
+      queryClient.invalidateQueries({ queryKey: ['library', 'notes', id] })
+    }
+  }, [id, archiveStatus, transcriptStatus, noteStatus, queryClient])
+
+  useEffect(() => {
+    const toolbar = toolbarRef.current
+    if (!toolbar) return
+    const observer = new ResizeObserver(() => {
+      detailRef.current?.style.setProperty(
+        '--detail-toolbar-height',
+        `${toolbar.getBoundingClientRect().height}px`
+      )
+    })
+    observer.observe(toolbar)
+    return () => observer.disconnect()
+  }, [itemQuery.data?.id])
+
   const { preferences } = useViewPreferences()
   const articleQuery = useQuery({
     queryKey: ['library', 'article', id],
     queryFn: () => getArticle(id),
-    enabled: Boolean(id) && itemQuery.data?.kind === 'article' && itemQuery.data?.archive_status === 'ready',
+    enabled:
+      Boolean(id) &&
+      itemQuery.data?.kind === 'article' &&
+      itemQuery.data?.archive_status === 'ready',
     retry: false,
   })
 
   useEffect(() => {
-    if (itemQuery.data && !noteLoaded) {
+    if (itemQuery.data && noteLoadedFor !== itemQuery.data.id) {
       setNote(itemQuery.data.personal_note.content)
-      setNoteLoaded(true)
+      setNoteLoadedFor(itemQuery.data.id)
     }
-  }, [itemQuery.data, noteLoaded])
+  }, [itemQuery.data, noteLoadedFor])
 
   const patch = useMutation({
     mutationFn: (payload: Parameters<typeof updateItem>[1]) => updateItem(id, payload),
@@ -137,7 +194,7 @@ export default function ContentDetailPage() {
 
   if (itemQuery.isPending) {
     return (
-      <div className="grid h-full place-items-center bg-canvas text-muted">
+      <div className="bg-canvas text-muted grid h-full place-items-center">
         <Loader2 className="h-5 w-5 animate-spin" />
       </div>
     )
@@ -145,10 +202,10 @@ export default function ContentDetailPage() {
 
   if (itemQuery.isError || !itemQuery.data) {
     return (
-      <div className="grid h-full place-items-center bg-canvas">
+      <div className="bg-canvas grid h-full place-items-center">
         <div className="text-center">
-          <p className="text-[15px] font-medium text-ink">这份收藏不存在</p>
-          <Link to="/" className="lib-focus mt-3 inline-block text-[12px] text-accent underline">
+          <p className="text-ink text-[15px] font-medium">这份收藏不存在</p>
+          <Link to="/" className="lib-focus text-accent mt-3 inline-block text-[12px] underline">
             返回收藏库
           </Link>
         </div>
@@ -157,318 +214,529 @@ export default function ContentDetailPage() {
   }
 
   const item = itemQuery.data
+  const MetadataSection = item.kind === 'video' ? 'details' : 'section'
 
   return (
-    <div className="lib-scroll h-screen overflow-y-auto bg-canvas text-ink">
-      <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-line bg-canvas/95 px-6 py-3 backdrop-blur">
-        {!focus && (
-        <button
-          type="button"
-          onClick={() => {
-            // Return to the exact list view the user came from (filters + scroll).
-            const back = sessionStorage.getItem('guangji.library.back')
-            if (back && back.startsWith('/')) {
-              // Mark the card so the list can restore keyboard focus.
-              const url = new URL(back, window.location.origin)
-              url.searchParams.set('focus', item.id)
-              navigate(`${url.pathname}${url.search}`)
-            } else {
-              navigate(`/?focus=${item.id}`)
-            }
-          }}
-          className="lib-focus inline-flex items-center gap-2 rounded-md px-2 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          返回收藏库
-        </button>
-        )}
-        <div className={`ml-auto flex items-center gap-1.5 ${focus ? 'hidden' : ''}`}>
-          <button
-            type="button"
-            onClick={() => patch.mutate({ later: !item.later })}
-            aria-pressed={item.later}
-            className="lib-focus rounded-[var(--radius-control)] border border-line bg-paper px-3 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
-          >
-            {item.later ? '移出稍后看' : '稍后看'}
-          </button>
-          <button
-            type="button"
-            onClick={() => patch.mutate({ starred: !item.starred })}
-            aria-pressed={item.starred}
-            className="lib-focus inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-paper px-3 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
-          >
-            <Star className={`h-3.5 w-3.5 ${item.starred ? 'fill-[#e4c17e] text-[#b28d43]' : ''}`} />
-            {item.starred ? '已星标' : '星标'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setFocus(value => !value)}
-            aria-pressed={focus}
-            className="lib-focus rounded-[var(--radius-control)] border border-line bg-paper px-3 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
-          >
-            专注模式
-          </button>
-          <button
-            type="button"
-            onClick={() => remove.mutate()}
-            className="lib-focus inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-paper px-3 py-1.5 text-[12px] text-ink-soft hover:bg-[#f7ece6] hover:text-warn"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            移入回收站
-          </button>
-        </div>
-        {focus && (
-          <button
-            type="button"
-            onClick={() => setFocus(false)}
-            className="lib-focus ml-auto rounded-[var(--radius-control)] border border-line bg-paper px-3 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
-          >
-            退出专注（Esc）
-          </button>
-        )}
-      </header>
-
+    <Dialog.Root open={thoughtsOpen} onOpenChange={setThoughtsOpen} modal={false}>
       <div
-        className={
-          focus
-            ? 'mx-auto w-full max-w-[1280px] px-6 py-5'
-            : 'mx-auto grid w-full max-w-[1280px] gap-8 px-6 py-7 lg:grid-cols-[minmax(0,1fr)_340px]'
-        }
+        ref={detailRef}
+        className={`lib-scroll bg-canvas text-ink h-dvh overflow-y-auto ${thoughtsOpen && item.kind === 'video' ? 'xl:mr-[444px]' : ''}`}
       >
-        <main className="min-w-0">
-          {item.kind === 'video' ? (
-            <VideoWorkspace
-              item={item}
-              assets={(assetsQuery.data ?? []) as LibraryAsset[]}
-              focus={focus}
-              onToggleFocus={() => setFocus(value => !value)}
-              onRegisterSeek={registerSeek}
-            />
-          ) : articleQuery.data ? (
-            <ArticleReader
-              item={item}
-              article={articleQuery.data}
-              readingSize={preferences.readingSize}
-              focus={focus}
-            />
-          ) : item.archive_status === 'ready' ? (
-            <div className="lib-cover overflow-hidden rounded-[var(--radius-card)] border border-line bg-paper">
-              <CoverArt seed={item.id} title={item.title} kind={item.kind} />
-            </div>
-          ) : (
-            <div className="rounded-[var(--radius-card)] border border-dashed border-line-strong bg-paper px-6 py-12 text-center">
-              <p className="text-[15px] font-medium text-ink">
-                {item.archive_status === 'failed'
-                  ? '这篇文章没有保存成功'
-                  : item.archive_status === 'missing'
-                    ? '本地正文文件缺失'
-                    : '这篇文章目前只有链接'}
-              </p>
-              <p className="mx-auto mt-2 max-w-[420px] text-[12px] leading-relaxed text-muted">
-                {item.kind === 'link'
-                  ? '这条收藏只保存了链接，没有可自动抓取的正文。你仍然可以保留它，稍后自己阅读。'
-                  : item.archive_status === 'failed'
-                    ? '可能是原页面需要登录、已下架，或是动态页面。收藏和笔记都还在，可以稍后重试。'
-                    : '正文快照尚未生成。原链接失效后，这篇文章将无法再读到内容。'}
-              </p>
-              <div className="mt-5 flex flex-wrap justify-center gap-2">
-                {item.kind !== 'link' && (
-                  <button
-                    type="button"
-                    onClick={() => archive.mutate()}
-                    disabled={archive.isPending}
-                    className="lib-focus inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-accent px-3.5 py-2 text-[12px] font-medium text-white hover:bg-accent-strong disabled:opacity-60"
-                  >
-                    <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                    {archive.isPending ? '正在排队…' : item.archive_status === 'failed' ? '重试归档' : '归档正文'}
-                  </button>
-                )}
-                {item.source_url && (
-                  <a
-                    href={item.source_url}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="lib-focus inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border border-line px-3.5 py-2 text-[12px] text-ink-soft hover:bg-accent-soft"
-                  >
-                    打开原链接
-                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                  </a>
-                )}
-              </div>
-            </div>
-          )}
-
+        <header
+          ref={toolbarRef}
+          className="detail-toolbar border-line bg-canvas/95 sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b px-4 py-3 backdrop-blur sm:px-6"
+        >
           {!focus && (
-            <>
-              <span className="mt-6 block text-[11px] font-semibold tracking-[2px] text-accent">
-                {item.platform === 'web' ? '网页' : item.platform.toUpperCase()} ·{' '}
-                {item.kind === 'video' ? '视频收藏' : item.kind === 'article' ? '文章收藏' : '链接收藏'}
-              </span>
-              <h1 className="mt-2 text-[26px] font-semibold leading-snug tracking-[-0.4px] text-ink">
-                {item.title}
-              </h1>
-              <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-muted">
-                <span>{item.author || '未知作者'}</span>
-                <span>收藏于 {item.created_at.slice(0, 10)}</span>
-                {item.collections.map(collection => (
-                  <span key={collection.id}>{collection.name}</span>
-                ))}
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-center gap-1.5">
-                {item.tags.map(tag => (
-                  <span
-                    key={tag}
-                    className="inline-flex items-center gap-1 rounded bg-[#f1f4ee] px-2 py-0.5 text-[10px] text-[#6b7a6b]"
-                  >
-                    {tag}
-                    <button
-                      type="button"
-                      aria-label={`移除标签 ${tag}`}
-                      onClick={() => patch.mutate({ tags: item.tags.filter(value => value !== tag) })}
-                      className="lib-focus text-muted hover:text-warn"
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-                <form
-                  onSubmit={event => {
-                    event.preventDefault()
-                    const value = tagDraft.trim()
-                    if (!value || item.tags.includes(value)) return
-                    patch.mutate({ tags: [...item.tags, value] })
-                    setTagDraft('')
-                  }}
-                >
-                  <input
-                    value={tagDraft}
-                    onChange={event => setTagDraft(event.target.value)}
-                    placeholder="+ 标签"
-                    aria-label="添加标签"
-                    maxLength={60}
-                    className="lib-focus w-[92px] rounded border border-dashed border-line bg-transparent px-1.5 py-0.5 text-[10px] text-ink placeholder:text-muted"
-                  />
-                </form>
-              </div>
-            </>
+            <button
+              type="button"
+              onClick={() => {
+                // Return to the exact list view the user came from (filters + scroll).
+                const back = sessionStorage.getItem('guangji.library.back')
+                if (back && back.startsWith('/')) {
+                  // Mark the card so the list can restore keyboard focus.
+                  const url = new URL(back, window.location.origin)
+                  url.searchParams.set('focus', item.id)
+                  navigate(`${url.pathname}${url.search}`)
+                } else {
+                  navigate(`/?focus=${item.id}`)
+                }
+              }}
+              className="lib-focus text-ink-soft hover:bg-accent-soft inline-flex items-center gap-2 rounded-md px-2 py-1.5 text-[12px]"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              返回收藏库
+            </button>
           )}
-
-          {!focus && (
-          <section className="mt-7 border-y border-line py-4">
-            <div className="flex flex-wrap items-center gap-4">
-              <ArchiveBadge status={item.archive_status} />
-              <NoteBadge status={item.note_status} />
-              {item.source_url && (
-                <a
-                  href={item.source_url}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  className="lib-focus ml-auto inline-flex items-center gap-1.5 text-[11px] text-accent hover:underline"
-                >
-                  打开原链接
-                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                </a>
-              )}
-            </div>
-            <p className="mt-2 text-[11px] leading-relaxed text-muted">
-              {ARCHIVE_HINT[item.archive_status] ?? ARCHIVE_HINT.none}
-            </p>
-            {['none', 'failed', 'canceled', 'missing'].includes(item.archive_status) &&
-              (item.kind === 'video' || item.kind === 'article') && (
+          <div className={`ml-auto flex flex-wrap items-center gap-1.5 ${focus ? 'hidden' : ''}`}>
+            {item.kind === 'video' && (
+              <Dialog.Trigger asChild>
                 <button
                   type="button"
-                  onClick={() => archive.mutate()}
-                  disabled={archive.isPending}
-                  className="lib-focus mt-3 inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-accent px-3 py-1.5 text-[12px] font-medium text-white hover:bg-accent-strong disabled:opacity-60"
+                  className="lib-focus bg-accent hover:bg-accent-strong inline-flex items-center gap-2 rounded-full px-4 py-2 text-[13px] font-medium text-white"
                 >
-                  <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                  {archive.isPending ? '正在排队…' : '归档到本地'}
+                  <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
+                  记想法
+                  {item.personal_note.content && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-white/80" aria-label="已有想法" />
+                  )}
                 </button>
-              )}
+              </Dialog.Trigger>
+            )}
+            <button
+              type="button"
+              onClick={() => patch.mutate({ later: !item.later })}
+              aria-pressed={item.later}
+              className="lib-focus border-line bg-paper text-ink-soft hover:bg-accent-soft rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px]"
+            >
+              {item.later ? '移出稍后看' : '稍后看'}
+            </button>
+            <button
+              type="button"
+              onClick={() => patch.mutate({ starred: !item.starred })}
+              aria-pressed={item.starred}
+              className="lib-focus border-line bg-paper text-ink-soft hover:bg-accent-soft inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px]"
+            >
+              <Star
+                className={`h-3.5 w-3.5 ${item.starred ? 'fill-[#e4c17e] text-[#b28d43]' : ''}`}
+              />
+              {item.starred ? '已星标' : '星标'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setFocus(value => !value)}
+              aria-pressed={focus}
+              className="lib-focus border-line bg-paper text-ink-soft hover:bg-accent-soft rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px]"
+            >
+              专注模式
+            </button>
+            <button
+              type="button"
+              onClick={() => remove.mutate()}
+              className="lib-focus border-line bg-paper text-ink-soft hover:text-warn inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px] hover:bg-[#f7ece6]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              移入回收站
+            </button>
+          </div>
+          {focus && (
+            <button
+              type="button"
+              onClick={() => setFocus(false)}
+              className="lib-focus border-line bg-paper text-ink-soft hover:bg-accent-soft ml-auto rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px]"
+            >
+              退出专注（Esc）
+            </button>
+          )}
+        </header>
 
-            {!focus && (
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
-              <span className="text-muted">导出</span>
-              {[
-                { kind: 'note', label: '笔记', ready: hasNote },
-                { kind: 'transcript', label: '逐字稿', ready: item.transcript_status === 'ready' },
-                { kind: 'subtitles', label: '字幕', ready: item.transcript_status === 'ready' },
-              ].map(entry =>
-                entry.ready ? (
-                  <a
-                    key={entry.kind}
-                    href={apiUrl(`/api/library/items/${item.id}/export/${entry.kind}`)}
-                    className="lib-focus rounded border border-line bg-paper px-2 py-1 text-ink-soft hover:bg-accent-soft"
-                  >
-                    {entry.label}
-                  </a>
-                ) : (
-                  <span
-                    key={entry.kind}
-                    title="还没有可导出的内容"
-                    className="cursor-not-allowed rounded border border-dashed border-line px-2 py-1 text-muted/60"
-                  >
-                    {entry.label}
-                  </span>
-                )
-              )}
-              {item.archive_status === 'ready' ? (
-                <a
-                  href={apiUrl(`/api/library/items/${item.id}/export-package.zip`)}
-                  className="lib-focus rounded border border-line bg-paper px-2 py-1 text-ink-soft hover:bg-accent-soft"
-                >
-                  归档包 .zip
-                </a>
+        <div
+          className={
+            focus
+              ? 'mx-auto w-full max-w-[1280px] px-6 py-5'
+              : item.kind === 'video'
+                ? 'mx-auto grid w-full max-w-[1440px] gap-6 px-4 py-6 sm:px-8'
+                : 'mx-auto grid w-full max-w-[1280px] gap-8 px-4 py-7 sm:px-6 lg:grid-cols-[minmax(0,1fr)_340px]'
+          }
+        >
+          {!focus && (
+            <div className="col-span-full">
+              <ProcessingPanel key={item.id} item={item} />
+            </div>
+          )}
+          <main
+            className={
+              item.kind === 'video' && !focus
+                ? 'grid min-w-0 gap-x-7 lg:grid-cols-[minmax(0,1fr)_280px] xl:grid-cols-[minmax(0,1fr)_320px]'
+                : 'min-w-0'
+            }
+          >
+            <div
+              id="content-player"
+              className={item.kind === 'video' ? 'min-w-0 scroll-mt-32' : 'min-w-0'}
+            >
+              {item.kind === 'video' ? (
+                <VideoWorkspace
+                  item={item}
+                  assets={(assetsQuery.data ?? []) as LibraryAsset[]}
+                  focus={focus}
+                  onToggleFocus={() => setFocus(value => !value)}
+                  onRegisterSeek={registerSeek}
+                />
+              ) : articleQuery.data ? (
+                <ArticleReader
+                  item={item}
+                  article={articleQuery.data}
+                  readingSize={preferences.readingSize}
+                  focus={focus}
+                />
+              ) : item.archive_status === 'ready' ? (
+                <div className="lib-cover border-line bg-paper overflow-hidden rounded-[var(--radius-card)] border">
+                  <CoverArt seed={item.id} title={item.title} kind={item.kind} />
+                </div>
               ) : (
-                <span className="cursor-not-allowed rounded border border-dashed border-line px-2 py-1 text-muted/60">
-                  归档包 .zip
-                </span>
+                <div className="border-line-strong bg-paper rounded-[var(--radius-card)] border border-dashed px-6 py-12 text-center">
+                  <p className="text-ink text-[15px] font-medium">
+                    {item.archive_status === 'failed'
+                      ? '这篇文章没有保存成功'
+                      : item.archive_status === 'missing'
+                        ? '本地正文文件缺失'
+                        : '这篇文章目前只有链接'}
+                  </p>
+                  <p className="text-muted mx-auto mt-2 max-w-[420px] text-[12px] leading-relaxed">
+                    {item.kind === 'link'
+                      ? '这条收藏只保存了链接，没有可自动抓取的正文。你仍然可以保留它，稍后自己阅读。'
+                      : item.archive_status === 'failed'
+                        ? '可能是原页面需要登录、已下架，或是动态页面。收藏和笔记都还在，可以稍后重试。'
+                        : '正文快照尚未生成。原链接失效后，这篇文章将无法再读到内容。'}
+                  </p>
+                  <div className="mt-5 flex flex-wrap justify-center gap-2">
+                    {item.kind !== 'link' && (
+                      <button
+                        type="button"
+                        onClick={() => archive.mutate()}
+                        disabled={archive.isPending}
+                        className="lib-focus bg-accent hover:bg-accent-strong inline-flex items-center gap-1.5 rounded-[var(--radius-control)] px-3.5 py-2 text-[12px] font-medium text-white disabled:opacity-60"
+                      >
+                        <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                        {archive.isPending
+                          ? '正在排队…'
+                          : item.archive_status === 'failed'
+                            ? '重试归档'
+                            : '归档正文'}
+                      </button>
+                    )}
+                    {item.source_url && (
+                      <a
+                        href={item.source_url}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="lib-focus border-line text-ink-soft hover:bg-accent-soft inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border px-3.5 py-2 text-[12px]"
+                      >
+                        打开原链接
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                </div>
               )}
             </div>
+
+            <div className={item.kind === 'video' ? 'flex min-w-0 flex-col' : 'min-w-0'}>
+              {!focus && (
+                <div className="min-w-0">
+                  <span
+                    className={`${item.kind === 'video' ? 'hidden' : 'mt-6 block'} text-accent text-[11px] font-semibold tracking-[2px]`}
+                  >
+                    {item.platform === 'web' ? '网页' : item.platform.toUpperCase()} ·{' '}
+                    {item.kind === 'video'
+                      ? '视频收藏'
+                      : item.kind === 'article'
+                        ? '文章收藏'
+                        : '链接收藏'}
+                  </span>
+                  <h1
+                    className={`text-ink text-[24px] leading-snug font-semibold tracking-[-0.4px] [overflow-wrap:anywhere] ${item.kind === 'video' ? 'mt-4 lg:mt-0' : 'mt-4'}`}
+                  >
+                    {item.title}
+                  </h1>
+                  <div className="text-muted mt-2 flex flex-wrap items-center gap-3 text-[12px]">
+                    {item.kind === 'video' && (
+                      <span className="text-accent">{item.platform.toUpperCase()}</span>
+                    )}
+                    <span>{item.author || '未知作者'}</span>
+                    <span>收藏于 {item.created_at.slice(0, 10)}</span>
+                    {item.collections.map(collection => (
+                      <span key={collection.id}>{collection.name}</span>
+                    ))}
+                  </div>
+
+                  <div
+                    className={
+                      item.kind === 'video'
+                        ? 'mt-2 inline-flex flex-wrap items-center gap-1.5'
+                        : 'mt-4 flex flex-wrap items-center gap-1.5'
+                    }
+                  >
+                    {item.tags.map(tag => (
+                      <span
+                        key={tag}
+                        className="inline-flex items-center gap-1 rounded bg-[#f1f4ee] px-2 py-0.5 text-[10px] text-[#6b7a6b]"
+                      >
+                        {tag}
+                        <button
+                          type="button"
+                          aria-label={`移除标签 ${tag}`}
+                          onClick={() =>
+                            patch.mutate({ tags: item.tags.filter(value => value !== tag) })
+                          }
+                          className="lib-focus text-muted hover:text-warn"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                    <form
+                      onSubmit={event => {
+                        event.preventDefault()
+                        const value = tagDraft.trim()
+                        if (!value || item.tags.includes(value)) return
+                        patch.mutate({ tags: [...item.tags, value] })
+                        setTagDraft('')
+                      }}
+                    >
+                      <input
+                        value={tagDraft}
+                        onChange={event => setTagDraft(event.target.value)}
+                        placeholder="+ 标签"
+                        aria-label="添加标签"
+                        maxLength={60}
+                        className="lib-focus border-line text-ink placeholder:text-muted w-[92px] rounded border border-dashed bg-transparent px-1.5 py-0.5 text-[10px]"
+                      />
+                    </form>
+                  </div>
+                  {item.kind === 'video' && (
+                    <a
+                      href="#content-reading"
+                      className="lib-focus text-accent ml-4 inline-flex items-center gap-2 rounded py-1 text-[12px] font-medium hover:underline"
+                    >
+                      阅读笔记与原文 <span aria-hidden="true">↓</span>
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {!focus && (
+                <MetadataSection
+                  className={
+                    item.kind === 'video'
+                      ? 'detail-metadata border-line mt-3 border-t pt-3'
+                      : 'border-line mt-7 border-y py-4'
+                  }
+                >
+                  {item.kind === 'video' && (
+                    <summary className="lib-focus text-muted flex cursor-pointer list-none flex-wrap items-center gap-4 rounded text-[12px]">
+                      <ArchiveBadge status={item.archive_status} />
+                      <NoteBadge status={item.note_status} />
+                      <span className="ml-auto inline-flex items-center gap-1.5">
+                        收藏信息与导出 <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                      </span>
+                    </summary>
+                  )}
+                  <div className={item.kind === 'video' ? 'pt-4' : ''}>
+                    <div className="flex flex-wrap items-center gap-4">
+                      <ArchiveBadge status={item.archive_status} />
+                      <NoteBadge status={item.note_status} />
+                      {item.source_url && (
+                        <a
+                          href={item.source_url}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                          className="lib-focus text-accent ml-auto inline-flex items-center gap-1.5 text-[11px] hover:underline"
+                        >
+                          打开原链接
+                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                        </a>
+                      )}
+                    </div>
+                    <p className="text-muted mt-2 text-[11px] leading-relaxed">
+                      {ARCHIVE_HINT[item.archive_status] ?? ARCHIVE_HINT.none}
+                    </p>
+                    {['none', 'failed', 'canceled', 'missing'].includes(item.archive_status) &&
+                      (item.kind === 'video' || item.kind === 'article') && (
+                        <button
+                          type="button"
+                          onClick={() => archive.mutate()}
+                          disabled={archive.isPending}
+                          className="lib-focus bg-accent hover:bg-accent-strong mt-3 inline-flex items-center gap-1.5 rounded-[var(--radius-control)] px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-60"
+                        >
+                          <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                          {archive.isPending ? '正在排队…' : '归档到本地'}
+                        </button>
+                      )}
+
+                    {!focus && (
+                      <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="text-muted">导出</span>
+                        {[
+                          { kind: 'note', label: '笔记', ready: hasNote },
+                          {
+                            kind: 'transcript',
+                            label: '逐字稿',
+                            ready: item.transcript_status === 'ready',
+                          },
+                          {
+                            kind: 'subtitles',
+                            label: '字幕',
+                            ready: item.transcript_status === 'ready',
+                          },
+                        ].map(entry =>
+                          entry.ready ? (
+                            <a
+                              key={entry.kind}
+                              href={apiUrl(`/api/library/items/${item.id}/export/${entry.kind}`)}
+                              className="lib-focus border-line bg-paper text-ink-soft hover:bg-accent-soft rounded border px-2 py-1"
+                            >
+                              {entry.label}
+                            </a>
+                          ) : (
+                            <span
+                              key={entry.kind}
+                              title="还没有可导出的内容"
+                              className="border-line text-muted/60 cursor-not-allowed rounded border border-dashed px-2 py-1"
+                            >
+                              {entry.label}
+                            </span>
+                          )
+                        )}
+                        {item.archive_status === 'ready' ? (
+                          <a
+                            href={apiUrl(`/api/library/items/${item.id}/export-package.zip`)}
+                            className="lib-focus border-line bg-paper text-ink-soft hover:bg-accent-soft rounded border px-2 py-1"
+                          >
+                            归档包 .zip
+                          </a>
+                        ) : (
+                          <span className="border-line text-muted/60 cursor-not-allowed rounded border border-dashed px-2 py-1">
+                            归档包 .zip
+                          </span>
+                        )}
+                        {/* The one place the original source is still offered. */}
+                        {item.source_url && (
+                          <a
+                            href={item.source_url}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                            className="lib-focus text-accent ml-auto inline-flex items-center gap-1.5 hover:underline"
+                          >
+                            打开原链接
+                            <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </MetadataSection>
+              )}
+
+              {item.kind === 'video' && !focus && (
+                <aside
+                  aria-label="随手记录"
+                  className="border-line bg-paper mt-5 flex min-h-[220px] flex-1 flex-col rounded-xl border p-4"
+                >
+                  <label
+                    htmlFor="video-inline-note"
+                    className="text-ink flex items-center gap-2 text-[14px] font-semibold"
+                  >
+                    <PenLine className="text-accent h-3.5 w-3.5" />
+                    自己的想法
+                  </label>
+                  <textarea
+                    id="video-inline-note"
+                    value={note}
+                    onChange={event => setNote(event.target.value)}
+                    placeholder="边看边记，留下自己的理解…"
+                    className="lib-scroll text-ink placeholder:text-muted/60 mt-3 min-h-[120px] w-full flex-1 resize-y border-0 bg-transparent text-[14px] leading-[1.85] focus:outline-none"
+                  />
+                  <div className="border-line mt-3 flex items-center justify-between gap-2 border-t pt-3">
+                    <span className="text-muted text-[10px]">
+                      {note.length ? `${note.length} 字` : '留下一点自己的理解'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => saveNote.mutate()}
+                      disabled={saveNote.isPending}
+                      className="lib-focus bg-accent hover:bg-accent-strong rounded-full px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-60"
+                    >
+                      {saveNote.isPending ? '保存中…' : '保存想法'}
+                    </button>
+                  </div>
+                </aside>
+              )}
+
+              {item.kind === 'video' && item.archive_status !== 'ready' && (
+                <p className="mt-6 rounded-md bg-[#f0f4ec] px-4 py-3 text-[11px] leading-relaxed text-[#6f7d6a]">
+                  本地播放会在完整归档通过校验后开放。在此之前这里不会显示一个无法播放的播放器。
+                </p>
+              )}
+            </div>
+          </main>
+
+          <section aria-label="笔记、原文与个人想法" className={focus ? 'hidden' : 'min-w-0'}>
+            <div
+              id="content-reading"
+              className={
+                item.kind === 'video'
+                  ? 'border-line bg-paper scroll-mt-32 rounded-[var(--radius-card)] border px-4 pb-8 sm:px-8'
+                  : 'border-line bg-paper mb-6 h-[min(800px,80dvh)] min-h-[440px] overflow-hidden rounded-[var(--radius-card)] border p-4'
+              }
+            >
+              <InsightPanel
+                key={item.id}
+                layout={item.kind === 'video' ? 'reader' : 'sidebar'}
+                item={item}
+                onSeek={seekTo}
+                onJumpBlock={blockId =>
+                  window.dispatchEvent(
+                    new CustomEvent('library:jump-block', { detail: { blockId } })
+                  )
+                }
+              />
+            </div>
+            {item.kind !== 'video' && (
+              <div>
+                <label
+                  htmlFor="personal-note"
+                  className="text-ink mb-1.5 block text-[12px] font-medium"
+                >
+                  自己的想法
+                </label>
+                <textarea
+                  id="personal-note"
+                  value={note}
+                  onChange={e => setNote(e.target.value)}
+                  placeholder="哪一句触动了你？把自己的理解留在这里。"
+                  className="lib-scroll border-line bg-paper text-ink min-h-[160px] w-full resize-y rounded-[var(--radius-control)] border p-3 text-[13px] leading-relaxed placeholder:text-[#a5b0a3]"
+                />
+                <button
+                  type="button"
+                  onClick={() => saveNote.mutate()}
+                  disabled={saveNote.isPending}
+                  className="lib-focus bg-accent hover:bg-accent-strong mt-2 w-full rounded-[var(--radius-control)] px-3 py-2 text-[12px] font-medium text-white disabled:opacity-60"
+                >
+                  {saveNote.isPending ? '保存中…' : '保存想法'}
+                </button>
+              </div>
             )}
           </section>
-          )}
-
-          {item.kind === 'video' && item.archive_status !== 'ready' && (
-            <p className="mt-6 rounded-md bg-[#f0f4ec] px-4 py-3 text-[11px] leading-relaxed text-[#6f7d6a]">
-              本地播放会在完整归档通过校验后开放。在此之前这里不会显示一个无法播放的播放器。
-            </p>
-          )}
-        </main>
-
-        <aside className={focus ? 'hidden' : 'min-w-0'}>
-          <div className="mb-6 max-h-[520px] rounded-[var(--radius-card)] border border-line bg-paper p-4">
-            <InsightPanel
-              item={item}
-              onSeek={seekTo}
-              onJumpBlock={blockId =>
-                window.dispatchEvent(
-                  new CustomEvent('library:jump-block', { detail: { blockId } })
-                )
-              }
-            />
-          </div>
-          <label htmlFor="personal-note" className="mb-1.5 block text-[12px] font-medium text-ink">
-            自己的想法
-          </label>
-          <textarea
-            id="personal-note"
-            value={note}
-            onChange={e => setNote(e.target.value)}
-            placeholder="哪一句触动了你？把自己的理解留在这里。"
-            className="lib-scroll min-h-[160px] w-full resize-y rounded-[var(--radius-control)] border border-line bg-paper p-3 text-[13px] leading-relaxed text-ink placeholder:text-[#a5b0a3]"
-          />
-          <button
-            type="button"
-            onClick={() => saveNote.mutate()}
-            disabled={saveNote.isPending}
-            className="lib-focus mt-2 w-full rounded-[var(--radius-control)] bg-accent px-3 py-2 text-[12px] font-medium text-white hover:bg-accent-strong disabled:opacity-60"
-          >
-            {saveNote.isPending ? '保存中…' : '保存想法'}
-          </button>
-        </aside>
+        </div>
       </div>
-    </div>
+      {item.kind === 'video' && (
+        <Dialog.Portal>
+          <Dialog.Content
+            className="idea-drawer border-line bg-paper text-ink fixed top-3 right-3 bottom-3 z-40 flex w-[420px] max-w-[calc(100vw-24px)] flex-col rounded-2xl border p-6 shadow-[0_16px_80px_rgba(25,45,35,0.22)] focus:outline-none"
+            onInteractOutside={event => event.preventDefault()}
+          >
+            <div className="flex items-center justify-between gap-4">
+              <Dialog.Title className="flex items-center gap-2 text-[18px] font-semibold">
+                <PenLine className="text-accent h-4 w-4" />
+                自己的想法
+              </Dialog.Title>
+              <Dialog.Close
+                className="lib-focus text-muted hover:bg-accent-soft rounded-full p-2"
+                aria-label="收起想法"
+              >
+                <X className="h-4 w-4" />
+              </Dialog.Close>
+            </div>
+            <Dialog.Description className="border-line text-muted mt-3 border-b pb-4 text-[12px] leading-relaxed">
+              {item.title}
+            </Dialog.Description>
+            <label htmlFor="video-personal-note" className="sr-only">
+              自己的想法
+            </label>
+            <textarea
+              id="video-personal-note"
+              value={note}
+              onChange={event => setNote(event.target.value)}
+              placeholder="边看边记，留下自己的理解…"
+              className="lib-scroll text-ink placeholder:text-muted/60 mt-5 min-h-0 flex-1 resize-none border-0 bg-transparent text-[15px] leading-[1.9] focus:outline-none"
+            />
+            <div className="border-line mt-4 flex items-center justify-between gap-3 border-t pt-4">
+              <span className="text-muted text-[11px]">
+                {note.length ? `${note.length} 字` : '让收藏成为自己的知识'}
+              </span>
+              <button
+                type="button"
+                onClick={() => saveNote.mutate()}
+                disabled={saveNote.isPending}
+                className="lib-focus bg-accent hover:bg-accent-strong rounded-full px-5 py-2 text-[13px] font-medium text-white disabled:opacity-60"
+              >
+                {saveNote.isPending ? '保存中…' : '保存想法'}
+              </button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      )}
+    </Dialog.Root>
   )
 }

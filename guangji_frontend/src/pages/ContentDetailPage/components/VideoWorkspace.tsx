@@ -131,7 +131,7 @@ export default function VideoWorkspace({ item, assets, focus, onToggleFocus, onR
           controls
           preload="metadata"
           playsInline
-          className="aspect-video w-full bg-black"
+          className="aspect-video w-full bg-black object-contain"
           onTimeUpdate={event => setCurrentTime(event.currentTarget.currentTime)}
           onPause={event => persist(event.currentTarget.currentTime, true)}
           onSeeked={event => persist(event.currentTarget.currentTime, true)}
