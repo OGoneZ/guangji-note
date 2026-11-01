@@ -102,10 +102,26 @@ const api = async (p, init) => (await (await fetch(API + p, init)).json());
   // ---------- 5. settings ----------
   await page.goto('http://127.0.0.1:3015/settings', { waitUntil: 'domcontentloaded' });
   await page.getByRole('heading', { name: '内容与归档' }).waitFor({ timeout: 20000 });
-  await page.getByText('平台连接').waitFor();
-  await page.getByText('存储与安全').waitFor();
-  await page.getByText('高级配置').waitFor();
-  await page.getByText(/未配置|已配置 Cookie/).first().waitFor({ timeout: 15000 });
+  await page.getByRole('heading', { name: 'AI 与转写' }).waitFor({ timeout: 20000 });
+  await page.getByRole('heading', { name: '平台连接' }).waitFor();
+  await page.getByRole('heading', { name: '存储与安全' }).waitFor();
+  // AI section must expose real controls, not a link out.
+  await page.getByLabel('默认模型提供商').waitFor({ timeout: 15000 });
+  await page.getByLabel('转写引擎').waitFor({ timeout: 15000 });
+  const aiSettings = await api('/settings/ai');
+  assert.equal(
+    aiSettings.data.providers.some(provider => 'api_key' in provider),
+    false,
+    '设置接口不得回显 API Key',
+  );
+  const platformsApi = await api('/settings/platforms');
+  assert.equal(
+    platformsApi.data.every(entry => 'cookie' in entry),
+    false,
+    '平台接口不得回显 Cookie',
+  );
+  // Platform cookies are editable in place.
+  await page.getByRole('button', { name: /^设置$|^更新$/ }).first().waitFor({ timeout: 15000 });
   await page.getByText(/条内容 · .*个文件/).waitFor({ timeout: 15000 });
   const archiveToggle = page.getByRole('checkbox').first();
   const initialPref = (await api('/library/preferences')).data.archive_on_collect;
@@ -121,6 +137,67 @@ const api = async (p, init) => (await (await fetch(API + p, init)).json());
   await page.waitForTimeout(800);
   assert.equal((await api('/library/preferences')).data.archive_on_collect, initialPref);
   console.log('OK settings sections + persisted preference + trash preview');
+
+  // ---------- collect dialog contract ----------
+  await page.goto('http://127.0.0.1:3015/', { waitUntil: 'domcontentloaded' });
+  await page.getByRole('button', { name: /收集内容/ }).first().click();
+  await page.getByLabel('标签', { exact: true }).waitFor({ timeout: 10000 }).catch(async () => {
+    await page.locator('#collect-tag').waitFor({ timeout: 10000 });
+  });
+  await page.locator('#collect-tag').fill('回收测试');
+  await page.locator('#collect-tag').press('Enter');
+  await page.getByText('回收测试').first().waitFor();
+  await page.getByRole('button', { name: /高级选项/ }).click();
+  await page.getByLabel('归档画质').waitFor({ timeout: 10000 });
+  await page.getByLabel('模型提供商').waitFor({ timeout: 10000 });
+  await page.getByLabel('模型', { exact: true }).waitFor({ timeout: 10000 });
+  const aiNote = page.getByLabel(/同时生成 AI 笔记/);
+  const aiReady = (await api('/settings/ai')).data.ready;
+  assert.equal(await aiNote.isDisabled(), !aiReady, 'AI 未就绪时笔记开关应禁用');
+  if (!aiReady) {
+    await page.getByText('去配置模型').first().waitFor();
+    console.log('OK collect dialog: tags, quality, model pickers, AI-not-ready keeps collection usable');
+  } else {
+    console.log('OK collect dialog: tags, quality, model pickers');
+  }
+  await page.keyboard.press('Escape');
+
+  // ---------- article without a snapshot shows a real state ----------
+  const draft = await api('/library/items', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: `https://example.com/unsaved-${Date.now()}` }),
+  });
+  await page.goto(`http://127.0.0.1:3015/items/${draft.data.item.id}`, { waitUntil: 'domcontentloaded' });
+  await page.getByText('这篇文章目前只有链接').waitFor({ timeout: 20000 });
+  await page.getByRole('button', { name: /归档正文/ }).waitFor();
+  console.log('OK article without snapshot has its own state + retry action');
+  await fetch(`${API}/library/items/${draft.data.item.id}/trash`, { method: 'POST' });
+
+  // ---------- back from detail keeps the filtered list ----------
+  await page.goto('http://127.0.0.1:3015/?kind=video', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(1200);
+  await page.locator('article a.card-link, article a').first().click();
+  await page.waitForURL(/\/items\//, { timeout: 20000 });
+  await page.getByRole('button', { name: /返回收藏库/ }).click();
+  await page.waitForURL(/kind=video|\/$/, { timeout: 20000 });
+  assert.match(page.url(), /kind=video/, '返回后应保留原来的筛选条件');
+  console.log('OK back navigation restores the filtered list URL');
+
+  // ---------- trash page: restore actually works ----------
+  const trashSeed = await api('/library/items', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: `https://example.com/trash-${Date.now()}`, title: '回收站往返' }),
+  });
+  const trashSeedId = trashSeed.data.item.id;
+  await fetch(`${API}/library/items/${trashSeedId}/trash`, { method: 'POST' });
+  await page.goto('http://127.0.0.1:3015/trash', { waitUntil: 'domcontentloaded' });
+  await page.getByText('回收站往返').first().waitFor({ timeout: 20000 });
+  await page.getByRole('button', { name: '恢复' }).first().click();
+  await page.waitForTimeout(1200);
+  const restored = await api(`/library/items/${trashSeedId}`);
+  assert.equal(restored.data.trashed, false, '恢复后条目应回到收藏库');
+  await fetch(`${API}/library/items/${trashSeedId}/trash`, { method: 'POST' });
+  console.log('OK trash page restores an item');
 
   // ---------- 6. onboarding is skippable and AI-free ----------
   await page.goto('http://127.0.0.1:3015/onboarding', { waitUntil: 'domcontentloaded' });
