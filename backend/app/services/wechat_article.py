@@ -227,7 +227,7 @@ def read_meta(soup: BeautifulSoup, html: str, url: str) -> WechatArticle:
 
     def meta(selector: str) -> str:
         element = soup.select_one(selector)
-        return (element.get("content") or "").strip() if element else ""
+        return _attr(element, "content").strip() if element else ""
 
     element = soup.select_one("#activity-name")
     article.title = (element.get_text(strip=True) if element else "") or meta('meta[property="og:title"]')
@@ -258,8 +258,18 @@ def read_meta(soup: BeautifulSoup, html: str, url: str) -> WechatArticle:
 # DOM helpers
 # --------------------------------------------------------------------------
 
+def _attr(element: Tag, name: str) -> str:
+    """bs4 attribute values are ``str | list[str] | None``; normalise to str."""
+    value = element.get(name)
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return " ".join(str(part) for part in value)
+    return ""
+
+
 def _style(element: Tag) -> str:
-    return (element.get("style") or "").replace(" ", "").lower()
+    return _attr(element, "style").replace(" ", "").lower()
 
 
 def _is_hidden(element: Tag) -> bool:
@@ -326,7 +336,7 @@ def _prune_hidden(root: Tag) -> None:
             element["style"] = re.sub(
                 r"(display\s*:\s*none|visibility\s*:\s*(hidden|none)|opacity\s*:\s*0|user-select\s*:\s*none)\s*;?",
                 "",
-                element.get("style") or "",
+                _attr(element, "style"),
                 flags=re.I,
             )
             if element.get("hidden") is not None:
@@ -361,7 +371,7 @@ def _replace_media(root: Tag, soup: BeautifulSoup) -> None:
         name = (element.name or "").lower()
         if element.parent is None or not _is_media(element):
             continue
-        desc = (element.get("data-desc") or element.get("data-title") or "").strip()
+        desc = (_attr(element, "data-desc") or _attr(element, "data-title")).strip()
         label = _media_label(element) + (f" {desc[:60]}" if desc else "")
         replacement = soup.new_tag("p")
         replacement.string = label
@@ -378,8 +388,9 @@ def _placeholder_frames(root: Tag, soup: BeautifulSoup) -> None:
     for element in list(root.find_all("iframe")):
         if element.parent is None:
             continue
-        source = (element.get("data-src") or element.get("src") or "").strip()
-        label = "[视频]" if "video" in (element.get("class") or [""])[0] or "v.qq.com" in source else "[嵌入内容]"
+        source = (_attr(element, "data-src") or _attr(element, "src")).strip()
+        classes = _attr(element, "class")
+        label = "[视频]" if "video" in classes or "v.qq.com" in source else "[嵌入内容]"
         replacement = soup.new_tag("p")
         replacement.string = label
         element.replace_with(replacement)
@@ -399,7 +410,7 @@ def _code_text(element: Tag) -> str:
 
 
 def _absolute_image(element: Tag) -> str:
-    src = (element.get("data-src") or element.get("src") or "").strip()
+    src = (_attr(element, "data-src") or _attr(element, "src")).strip()
     if src.startswith("//"):
         src = "https:" + src
     return src if src.startswith("http") else ""
@@ -417,10 +428,13 @@ def _heading_level(element: Tag, text: str, has_semantic: bool) -> int | None:
         return int(element.name[1])
 
     if len(text) <= 45:
+        # "1. 从最少信息开始：最初只提供…。" is an example in a list, not a
+        # section: a real heading does not end like a sentence.
+        sentence_like = text[-1] in "。！？；，"
         numbered = RE_NUM.match(text)
-        if numbered:
+        if numbered and not sentence_like:
             return min(2 + numbered.group(1).count("."), 6)
-        if RE_CN.match(text) or RE_CHAPTER.match(text):
+        if (RE_CN.match(text) or RE_CHAPTER.match(text)) and not sentence_like:
             return 2
 
     # Centred and short: common in accounts that never use headings. Inside a
@@ -434,6 +448,18 @@ def _heading_level(element: Tag, text: str, has_semantic: bool) -> int | None:
 # block collection
 # --------------------------------------------------------------------------
 
+def _tidy(text: str) -> str:
+    """Undo the damage of joining inline spans with a space.
+
+    WeChat splits "1." and "计算、" across spans, so ``get_text(" ")`` yields
+    "1 . 双层架构" and "计算 、状态"; the original text had neither space.
+    """
+    cleaned = re.sub(r"[ \t]+", " ", text).strip()
+    cleaned = re.sub(r"(?<=\d)\s+\.\s+", ". ", cleaned)
+    cleaned = re.sub(r"\s+([，。、；：！？）】」』])", r"\1", cleaned)
+    return cleaned
+
+
 class _Blocks:
     """Assigns the ``bN`` ids and image slots the reader and citations expect."""
 
@@ -446,7 +472,7 @@ class _Blocks:
         self._seen_long: set[str] = set()
 
     def push(self, kind: str, text: str = "", **extra) -> None:
-        cleaned = re.sub(r"[ \t]+", " ", text or "").strip()
+        cleaned = _tidy(text or "")
         if kind != "image" and not cleaned:
             return
         if kind in ("paragraph", "heading", "quote"):
@@ -498,8 +524,8 @@ def _walk(element: Tag, sink: _Blocks, has_semantic: bool) -> None:
         if name in DROP_TAGS or _is_hidden(child):
             continue
         if name == "img":
-            sink.image(_absolute_image(child), alt=(child.get("alt") or "").strip()
-                       if (child.get("alt") or "").strip() not in ALT_IMAGE_LABELS else "")
+            alt = _attr(child, "alt").strip()
+            sink.image(_absolute_image(child), alt=alt if alt not in ALT_IMAGE_LABELS else "")
             continue
         if _is_media(child):
             sink.push("paragraph", _media_label(child))
@@ -519,11 +545,11 @@ def _walk(element: Tag, sink: _Blocks, has_semantic: bool) -> None:
             caption_element = child.find("figcaption")
             caption = caption_element.get_text(" ", strip=True) if caption_element is not None else ""
             for image_element in images:
+                alt = _attr(image_element, "alt").strip()
                 sink.image(
                     _absolute_image(image_element),
                     caption=caption,
-                    alt=(image_element.get("alt") or "").strip()
-                    if (image_element.get("alt") or "").strip() not in ALT_IMAGE_LABELS else "",
+                    alt=alt if alt not in ALT_IMAGE_LABELS else "",
                 )
             if not images:
                 if caption:
@@ -681,7 +707,7 @@ def _parse_body(soup: BeautifulSoup, html: str, url: str) -> WechatArticle:
 def _short_meta(html: str, soup: BeautifulSoup) -> dict:
     def og(prop: str) -> str:
         element = soup.find("meta", attrs={"property": prop})
-        return (element.get("content") or "").strip() if element else ""
+        return _attr(element, "content").strip() if element else ""
 
     def var(name: str) -> str:
         match = re.search(rf"(?:window\.)?{name}\s*=\s*'([^']*)'", html)

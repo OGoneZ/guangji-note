@@ -581,3 +581,30 @@ def test_article_qa_cites_real_block_anchors(client, monkeypatch):
     assert answer["citations"] == [], "文章没有时间轴，不能给出可跳转时间点"
     assert answer["anchors"], "段落引用要能定位"
     assert all(anchor["block_id"] in block_ids for anchor in answer["anchors"])
+
+
+NUMBERED_LIST_HTML = f"""
+<html><body><div id="js_content">
+  <p>1. 从最少信息开始：最初只提供当前对象的 ID 和内容摘要。</p>
+  <p>2. 双层架构</p>
+  <p><span>3</span> <span>.</span> <span>事件驱动：上层负责路由，下层负责执行。</span></p>
+  <p>正文段落，用来确认上面的判断不会把整页判成低产出。{FILLER}</p>
+</div></body></html>
+"""
+
+
+def test_numbered_sentence_is_not_promoted_to_a_heading():
+    article = wechat_article.extract(NUMBERED_LIST_HTML, SAMPLE_URL)
+    headings = [block["text"] for block in article.blocks if block["type"] == "heading"]
+
+    # A numbered example ends like a sentence; a section heading does not.
+    assert not any(text.startswith("1. 从最少信息") for text in headings)
+    assert any(text.startswith("2. 双层架构") for text in headings)
+
+
+def test_inline_spans_do_not_leave_stray_spaces_around_punctuation():
+    article = wechat_article.extract(NUMBERED_LIST_HTML, SAMPLE_URL)
+    texts = [block.get("text") or "" for block in article.blocks]
+
+    assert any("3. 事件驱动：上层负责路由" in text for text in texts), texts
+    assert not any(" . " in text for text in texts)
