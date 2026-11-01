@@ -37,7 +37,7 @@ import { apiUrl } from '@/lib/apiUrl'
 const ARCHIVE_HINT: Record<string, string> = {
   none: '这份内容目前只保存了链接。原链接一旦失效，内容将无法再获取。',
   queued: '已进入归档队列，等待处理。收藏和笔记不受影响。',
-  running: '正在下载原始内容，完成后会校验完整性与可播放性。',
+  running: '正在保存原始内容，完成后会校验完整性。',
   verifying: '正在校验归档文件，通过后才会标记为已归档。',
   // "ready" deliberately has no entry: the badge already says "本地已归档", and a
   // second sentence restating it only added length, not information.

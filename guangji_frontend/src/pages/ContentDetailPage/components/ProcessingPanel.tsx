@@ -91,9 +91,9 @@ export default function ProcessingPanel({ item }: { item: ContentItemDetail }) {
           </h2>
           <p className="text-muted mt-1 text-[12px] leading-relaxed">
             {done}/{entries.length} 项已完成
-            {item.archive_status === 'ready'
-              ? ' · 视频副本已保存，可正常播放'
-              : ' · 收藏已保存，关闭页面不影响后台处理'}
+            {/* 归档完成后不再补一句「副本已保存」：视频说「可播放」、文章并不可播放，
+                同一句话在两种内容上必然有一个是错的。进度本身已经说完了。 */}
+            {item.archive_status === 'ready' ? null : ' · 收藏已保存，关闭页面不影响后台处理'}
           </p>
         </div>
         {!working && !failed && (
