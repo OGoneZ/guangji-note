@@ -51,13 +51,14 @@ def client(monkeypatch):
     from app import create_app
     from app.db.engine import engine
     from app.db.models.library import (
+        AskTurn,
         Asset, Collection, ItemCollection, ItemProgress, ItemSource, ItemTag,
         Job, LibraryItem, LibrarySetting, NoteVersion, PersonalNote, Tag, Transcript,
     )
 
     with engine.begin() as connection:
         for model in (ItemTag, Tag, ItemCollection, Collection, ItemProgress,
-                      PersonalNote, NoteVersion, Transcript, Job, Asset,
+                      PersonalNote, NoteVersion, Transcript, Job, Asset, AskTurn,
                       ItemSource, LibraryItem, LibrarySetting):
             connection.exec_driver_sql(f"DELETE FROM {model.__tablename__}")
 

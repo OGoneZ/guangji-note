@@ -6,8 +6,8 @@ independent columns so an item can be readable while archiving or note
 generation is still pending or has failed.
 """
 
-from datetime import datetime, timezone
 import uuid
+from datetime import UTC, datetime, timezone
 
 from sqlalchemy import (
     Boolean,
@@ -26,7 +26,7 @@ from app.db.engine import Base
 
 def utcnow():
     """Naive UTC, matching how SQLite stores DateTime for this project."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 def new_id():
@@ -206,6 +206,25 @@ class Annotation(Base):
     char_end = Column(Integer, nullable=False, default=0)
     context_before = Column(Text, nullable=False, default="")
     context_after = Column(Text, nullable=False, default="")
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+
+
+class AskTurn(Base):
+    """One persisted Q&A turn for an item.
+
+    The conversation is server data: it must survive a reload and be reusable as
+    context, so an answer can no longer vanish with the page.
+    """
+
+    __tablename__ = "ask_turns"
+
+    id = Column(String(32), primary_key=True, default=new_id)
+    item_id = Column(String(32), ForeignKey("library_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    role = Column(String(16), nullable=False, default="user")
+    content = Column(Text, nullable=False, default="")
+    # Only an assistant turn carries jump targets; JSON keeps them render-ready.
+    citations = Column(Text, nullable=False, default="[]")
+    anchors = Column(Text, nullable=False, default="[]")
     created_at = Column(DateTime, nullable=False, default=utcnow)
 
 

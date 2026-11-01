@@ -47,10 +47,8 @@ export const trashItem = (id: string): Promise<ContentItemDetail> =>
 export const restoreItem = (id: string): Promise<ContentItemDetail> =>
   request.post(`/library/items/${id}/restore`)
 
-export const saveProgress = (
-  id: string,
-  payload: ProgressPayload
-) => request.put(`/library/items/${id}/progress`, progressEvent(payload))
+export const saveProgress = (id: string, payload: ProgressPayload) =>
+  request.put(`/library/items/${id}/progress`, progressEvent(payload))
 
 export const savePersonalNote = (id: string, content: string) =>
   request.put(`/library/items/${id}/note`, { content })
@@ -70,6 +68,17 @@ export const deleteCollection = (id: string): Promise<null> =>
   request.delete(`/library/collections/${id}`)
 
 export interface ArchiveJob {
+  progress?: {
+    stage?: string
+    percent?: number | null
+    message?: string
+    downloaded_bytes?: number
+    total_bytes?: number | null
+    speed?: number | null
+    eta?: number | null
+    completed_seconds?: number
+    total_seconds?: number
+  }
   id: string
   item_id: string
   kind: string
@@ -88,7 +97,9 @@ export interface ArchiveJob {
 export const archiveItem = (id: string): Promise<{ job: ArchiveJob; created: boolean }> =>
   request.post(`/library/items/${id}/archive`, undefined, { suppressToast: true })
 
-export const listItemAssets = (id: string): Promise<
+export const listItemAssets = (
+  id: string
+): Promise<
   { id: string; kind: string; bytes: number; sha256: string | null; status: string; url: string }[]
 > => request.get(`/library/items/${id}/assets`)
 
@@ -173,12 +184,24 @@ export const startNote = (
   payload: { style?: string; provider_id?: string | null; model_name?: string | null }
 ) => request.post(`/library/items/${id}/notes`, payload, { suppressToast: true })
 
-export const askItem = (
-  id: string,
-  question: string,
-  history: { role: string; content: string }[] = []
-): Promise<AskResult> =>
-  request.post(`/library/items/${id}/ask`, { question, history }, { suppressToast: true })
+export const askItem = (id: string, question: string): Promise<AskResult> =>
+  request.post(`/library/items/${id}/ask`, { question }, { suppressToast: true })
+
+/** The conversation lives on the server, so it survives a reload. */
+export interface AskTurn {
+  id: string
+  role: 'user' | 'assistant'
+  content: string
+  citations: { seconds: number; label: string }[]
+  anchors: { block_id: string; label: string }[]
+  created_at: string | null
+}
+
+export const listAskTurns = (id: string): Promise<AskTurn[]> =>
+  request.get(`/library/items/${id}/ask`, { suppressToast: true })
+
+export const clearAskTurns = (id: string): Promise<{ item_id: string; cleared: boolean }> =>
+  request.delete(`/library/items/${id}/ask`, { suppressToast: true })
 
 export const getChapters = (id: string): Promise<Chapter[]> =>
   request.get(`/library/items/${id}/chapters`, { suppressToast: true })
@@ -197,7 +220,8 @@ export const addAnnotation = (
     context_before?: string
     context_after?: string
   }
-): Promise<Annotation> => request.post(`/library/items/${id}/annotations`, payload, { suppressToast: true })
+): Promise<Annotation> =>
+  request.post(`/library/items/${id}/annotations`, payload, { suppressToast: true })
 
 export const removeAnnotation = (id: string, annotationId: string): Promise<null> =>
   request.delete(`/library/items/${id}/annotations/${annotationId}`)
@@ -217,8 +241,7 @@ export interface LibraryPreferences {
   note_model_name: string
 }
 
-export const getPreferences = (): Promise<LibraryPreferences> =>
-  request.get('/library/preferences')
+export const getPreferences = (): Promise<LibraryPreferences> => request.get('/library/preferences')
 
 export const updatePreferences = (
   patch: Partial<LibraryPreferences>

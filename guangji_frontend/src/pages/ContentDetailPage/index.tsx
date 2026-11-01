@@ -39,7 +39,8 @@ const ARCHIVE_HINT: Record<string, string> = {
   queued: '已进入归档队列，等待处理。收藏和笔记不受影响。',
   running: '正在下载原始内容，完成后会校验完整性与可播放性。',
   verifying: '正在校验归档文件，通过后才会标记为已归档。',
-  ready: '完整副本已保存在本地存储，不依赖原平台。',
+  // "ready" deliberately has no entry: the badge already says "本地已归档", and a
+  // second sentence restating it only added length, not information.
   failed: '归档没有完成，收藏与笔记仍然保留。',
   canceled: '归档已取消。可以稍后重新发起。',
   missing: '记录显示已归档，但本地文件当前不可访问。',
@@ -474,12 +475,15 @@ export default function ContentDetailPage() {
                       />
                     </form>
                   </div>
-                  {item.kind === 'video' && (
+                  {item.kind === 'video' && item.source_url && (
                     <a
-                      href="#content-reading"
-                      className="lib-focus text-accent ml-4 inline-flex items-center gap-2 rounded py-1 text-[12px] font-medium hover:underline"
+                      href={item.source_url}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="lib-focus text-accent ml-4 inline-flex items-center gap-1.5 rounded py-1 text-[12px] font-medium hover:underline"
                     >
-                      阅读笔记与原文 <span aria-hidden="true">↓</span>
+                      打开原链接
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
                     </a>
                   )}
                 </div>
@@ -498,40 +502,40 @@ export default function ContentDetailPage() {
                       <ArchiveBadge status={item.archive_status} />
                       <NoteBadge status={item.note_status} />
                       <span className="ml-auto inline-flex items-center gap-1.5">
-                        收藏信息与导出 <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        导出与归档 <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                       </span>
                     </summary>
                   )}
                   <div className={item.kind === 'video' ? 'pt-4' : ''}>
-                    <div className="flex flex-wrap items-center gap-4">
-                      <ArchiveBadge status={item.archive_status} />
-                      <NoteBadge status={item.note_status} />
-                      {item.source_url && (
-                        <a
-                          href={item.source_url}
-                          target="_blank"
-                          rel="noreferrer noopener"
-                          className="lib-focus text-accent ml-auto inline-flex items-center gap-1.5 text-[11px] hover:underline"
-                        >
-                          打开原链接
-                          <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                        </a>
-                      )}
-                    </div>
-                    <p className="text-muted mt-2 text-[11px] leading-relaxed">
-                      {ARCHIVE_HINT[item.archive_status] ?? ARCHIVE_HINT.none}
-                    </p>
+                    {/*
+                     * For videos the summary above already states archive and
+                     * note state; repeating both here made the panel longer
+                     * without telling the reader anything new. Articles have no
+                     * summary, so they keep the badges.
+                     */}
+                    {item.kind !== 'video' && (
+                      <div className="flex flex-wrap items-center gap-4">
+                        <ArchiveBadge status={item.archive_status} />
+                        <NoteBadge status={item.note_status} />
+                      </div>
+                    )}
+                    {/* Only a state that needs an explanation earns a line. */}
                     {['none', 'failed', 'canceled', 'missing'].includes(item.archive_status) &&
                       (item.kind === 'video' || item.kind === 'article') && (
-                        <button
-                          type="button"
-                          onClick={() => archive.mutate()}
-                          disabled={archive.isPending}
-                          className="lib-focus bg-accent hover:bg-accent-strong mt-3 inline-flex items-center gap-1.5 rounded-[var(--radius-control)] px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-60"
-                        >
-                          <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                          {archive.isPending ? '正在排队…' : '归档到本地'}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <p className="text-muted min-w-0 flex-1 text-[11px] leading-relaxed">
+                            {ARCHIVE_HINT[item.archive_status] ?? ARCHIVE_HINT.none}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => archive.mutate()}
+                            disabled={archive.isPending}
+                            className="lib-focus bg-accent hover:bg-accent-strong inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-60"
+                          >
+                            <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                            {archive.isPending ? '正在排队…' : '归档到本地'}
+                          </button>
+                        </div>
                       )}
 
                     {!focus && (
@@ -580,8 +584,8 @@ export default function ContentDetailPage() {
                             归档包 .zip
                           </span>
                         )}
-                        {/* The one place the original source is still offered. */}
-                        {item.source_url && (
+                        {/* Videos already offer the source link under the title. */}
+                        {item.source_url && item.kind !== 'video' && (
                           <a
                             href={item.source_url}
                             target="_blank"

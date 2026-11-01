@@ -8,11 +8,13 @@ prose.
 import io
 from datetime import datetime
 import mimetypes
+import shutil
 from pathlib import Path
 import os
 import tempfile
 import zipfile
-from typing import Any, Iterator, Literal
+from collections.abc import Iterator
+from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
@@ -116,7 +118,6 @@ class NoteRequest(BaseModel):
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
-    history: list[dict[str, Any]] = Field(default_factory=list)
     provider_id: str | None = None
     model_name: str | None = None
 
@@ -594,12 +595,35 @@ def ask(item_id: str, body: AskRequest, db: Session = Depends(get_db)):
     try:
         data = note_service.ask(
             db, item_id, body.question,
-            history=body.history, provider_id=body.provider_id, model_name=body.model_name,
+            provider_id=body.provider_id, model_name=body.model_name,
         )
+        db.commit()
     except note_service.NoteError as err:
+        db.rollback()
         status = 409 if err.code == "transcript_required" else 400
         return JSONResponse(status_code=status, content={"code": err.code, "msg": err.message, "data": None})
     return R.success(data=data)
+
+
+@router.get("/library/items/{item_id}/ask")
+def list_ask(item_id: str, db: Session = Depends(get_db)):
+    try:
+        lib.get_item(db, item_id)
+    except lib.LibraryError as err:
+        return failure(err)
+    return R.success(data=note_service.list_ask_turns(db, item_id))
+
+
+@router.delete("/library/items/{item_id}/ask")
+def clear_ask(item_id: str, db: Session = Depends(get_db)):
+    try:
+        lib.get_item(db, item_id)
+        data = note_service.clear_ask_turns(db, item_id)
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    return R.success(data=data, msg="问答记录已清空")
 
 
 # --------------------------------------------------------------------------
@@ -678,7 +702,11 @@ def _export_body(db: Session, item_id: str, kind: str) -> str:
         note = note_service.latest_note(db, item_id)
         if not note:
             raise FileNotFoundError("还没有笔记版本")
-        return f"# {db.get(lib.LibraryItem, item_id).title}\n\n{note['content']}"
+        # The note endpoint already proved the item exists, but reading it again
+        # must not crash the export if it was trashed in between.
+        item = db.get(lib.LibraryItem, item_id)
+        title = item.title if item is not None else ""
+        return f"# {title}\n\n{note['content']}"
     if kind == "transcript":
         data = transcript_service.load(db, item_id)
         if not data:
@@ -747,7 +775,11 @@ def export_package(item_id: str, background: BackgroundTasks, db: Session = Depe
         os.unlink(temp_path)
         return JSONResponse(status_code=500, content={"code": "export_failed", "msg": "打包失败，请稍后再试", "data": None})
 
-    background.add_task(lambda: os.path.exists(temp_path) and os.unlink(temp_path))
+    # A cleanup race must not surface as an error after the response is sent.
+    def _cleanup() -> None:
+        Path(temp_path).unlink(missing_ok=True)
+
+    background.add_task(_cleanup)
     filename = f"{item.title[:40] or item_id}.zip"
     return FileResponse(
         temp_path,
@@ -814,7 +846,7 @@ def trash_purge(confirm: bool = False, db: Session = Depends(get_db)):
     Requires an explicit ``confirm`` flag: this is the only destructive action
     in the library and it must never run as a side effect of something else.
     """
-    import shutil
+
     from app.db.models.library import LibraryItem
 
     if not confirm:
@@ -829,7 +861,11 @@ def trash_purge(confirm: bool = False, db: Session = Depends(get_db)):
     for item in rows:
         folder = storage.item_dir(item.id)
         if folder.is_dir():
-            shutil.rmtree(folder, ignore_errors=True)
+            try:
+                shutil.rmtree(folder)
+            except OSError:
+                # A locked or already-removed folder must not block the purge.
+                logger.warning("trash purge could not remove %s", folder)
             removed_dirs += 1
         db.delete(item)
         removed_items += 1

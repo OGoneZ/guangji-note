@@ -546,6 +546,16 @@ P1 内部按三步交付：先设计系统与空库首页，再服务端收藏�
 | 进度缺少事件时间 | `PUT /progress` 接受 `event_time`（ISO），较旧事件被忽略并返回 `applied:false` | pytest：先写新事件再写旧事件，位置保持 120 |
 | 文章 URL 未规范化、重复不追加来源 | `canonical_web_url()` 去掉 fragment 与跟踪参数（utm_*/spm/vd_source 等）；命中重复时追加一条 `item_sources` | pytest：两次不同跟踪参数得到同一 item，且来源数 2 |
 
+### 第九轮返工（阅读与问答体验）
+
+| 问题 | 处理 | 证据 |
+| --- | --- | --- |
+| 笔记里的数学公式不渲染 | 新增共享渲染管线 `components/Markdown.tsx`：`react-markdown` + `remark-gfm` + `remark-math` + `rehype-katex`；`lib/markdown.ts` 把模型常用的 `\(...\)` / `\[...\]` 归一化为 `$...$` / `$$...$$`（代码块内不改写）；`remark-math` 升到 6、`rehype-katex` 升到 7 以匹配 `react-markdown@10` | 真实笔记（6720 字、44 处 `\(`、5 处 `\[`）服务器端渲染出 152 个 KaTeX 节点与 5 个块级公式，无残留原始定界符；`tests/markdown.test.ts` 5 项通过 |
+| 问答答案没有 Markdown | 「问答」页签的回答改用同一 `Markdown` 组件渲染，引用按钮按每条回答分别展示 | 真实模型回答（加粗 + 列表 + 7 条引用）渲染路径覆盖 |
+| 问答刷新即丢失、没有历史 | 新增 `ask_turns` 表（迁移 `0006_ask_turns`）与 `GET/DELETE /library/items/{id}/ask`；`POST` 成功后才写入问答这一对，历史从服务端按时间顺序回放，不再信任客户端传来的 `history`；`AskRequest.history` 已移除 | pytest `tests/test_ask_history.py` 4 项：持久化与清空、失败不落库、历史按序回放、不采信客户端历史；真实实例 POST→GET 得到 2 轮（用户 + 带 7 条引用的回答） |
+| 元数据折叠栏重复显示归档/笔记状态 | 徽标只留在折叠标题；展开后只剩「导出」与「打开原链接」，说明文案仅出现在失败/缺失/未归档等需要解释的状态，删除与徽标重复的「完整副本已保存在本地存储」 | `ARCHIVE_HINT` 移除 `ready` 条目；展开区不再渲染第二组徽标 |
+| 「阅读笔记与原文 ↓」按钮无意义 | 删除该锚点，把「打开原链接」提到标题下同一位置（视频不再在折叠栏里重复出现，文章仍在导出行内） | `grep` 无 `content-reading` 锚点引用 |
+
 ### 已知限制
 
 - 单用户、无鉴权；暴露到外网前必须加认证。

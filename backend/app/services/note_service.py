@@ -14,7 +14,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models.library import LibraryItem, NoteVersion, Transcript, utcnow
+from app.db.models.library import AskTurn, LibraryItem, NoteVersion, Transcript, utcnow
 from app.gpt.gpt_factory import GPTFactory
 from app.models.gpt_model import GPTSource
 from app.models.model_config import ModelConfig
@@ -310,7 +310,65 @@ def _stamp(seconds: float) -> str:
     return f"{minutes:02d}:{secs:02d}"
 
 
-def ask(db: Session, item_id: str, question: str, *, history: list[dict] | None = None,
+def _dump(value) -> str:
+    return json.dumps(value or [], ensure_ascii=False)
+
+
+def _load(raw: str) -> list:
+    try:
+        value = json.loads(raw or "[]")
+    except ValueError:
+        return []
+    return value if isinstance(value, list) else []
+
+
+#: How many past turns are shown and replayed as context.
+ASK_HISTORY_TURNS = 40
+ASK_HISTORY_CONTEXT = 6
+
+
+def list_ask_turns(db: Session, item_id: str) -> list[dict]:
+    rows = db.execute(
+        select(AskTurn)
+        .where(AskTurn.item_id == item_id)
+        .order_by(AskTurn.created_at.asc(), AskTurn.id.asc())
+        .limit(ASK_HISTORY_TURNS)
+    ).scalars()
+    return [
+        {
+            "id": row.id,
+            "role": row.role,
+            "content": row.content,
+            "citations": _load(row.citations),
+            "anchors": _load(row.anchors),
+            "created_at": row.created_at.isoformat() + "Z" if row.created_at else None,
+        }
+        for row in rows
+    ]
+
+
+def clear_ask_turns(db: Session, item_id: str) -> dict:
+    db.query(AskTurn).filter(AskTurn.item_id == item_id).delete(synchronize_session=False)
+    db.flush()
+    return {"item_id": item_id, "cleared": True}
+
+
+def _append_turn(db: Session, item_id: str, role: str, content: str,
+                 citations: list | None = None, anchors: list | None = None) -> AskTurn:
+    record = AskTurn(
+        item_id=item_id,
+        role=role,
+        content=content,
+        citations=_dump(citations),
+        anchors=_dump(anchors),
+        created_at=utcnow(),
+    )
+    db.add(record)
+    db.flush()
+    return record
+
+
+def ask(db: Session, item_id: str, question: str, *,
         provider_id: str | None = None, model_name: str | None = None) -> dict:
     question = (question or "").strip()
     if not question:
@@ -347,13 +405,17 @@ def ask(db: Session, item_id: str, question: str, *, history: list[dict] | None 
             "content": (
                 f"你是内容助手。只根据给出的带标注的片段回答。{citation_rule}，"
                 "不要编造片段里没有的信息。如果片段不足以回答，就直接说明资料不足。"
+                "回答使用 Markdown（小标题、列表、加粗按需使用），数学公式用 $...$ 或 $$...$$ 的 LaTeX 语法。"
             ),
         },
-        {"role": "user", "content": f"转写片段：\n{context}\n\n问题：{question}"},
     ]
-    for message in (history or [])[-6:]:
-        if message.get("role") in ("user", "assistant") and message.get("content"):
-            messages.insert(1, {"role": message["role"], "content": message["content"][:2000]})
+    # Stored turns are the conversation; replay them in chronological order so the
+    # model never sees a reversed history. The fragments go last, closest to the
+    # fresh question.
+    for turn in list_ask_turns(db, item_id)[-ASK_HISTORY_CONTEXT:]:
+        if turn["role"] in ("user", "assistant") and turn["content"]:
+            messages.append({"role": turn["role"], "content": turn["content"][:2000]})
+    messages.append({"role": "user", "content": f"转写片段：\n{context}\n\n问题：{question}"})
 
     try:
         gpt = GPTFactory().from_config(config)
@@ -396,6 +458,12 @@ def ask(db: Session, item_id: str, question: str, *, history: list[dict] | None 
             if block_id:
                 anchors.append({"block_id": block_id, "label": match.group(0).strip("[]")})
 
+    # Persist the pair only after a real answer, so the stored conversation never
+    # contains a question the model failed to answer.
+    _append_turn(db, item_id, "user", question)
+    _append_turn(db, item_id, "assistant", answer,
+                 citations if timestamps_trusted else [], anchors)
+
     return {
         "answer": answer,
         "model_name": chosen,
@@ -431,7 +499,7 @@ def chapters(db: Session, item_id: str) -> list[dict]:
         return []
 
     buckets: list[dict] = []
-    for index, segment in enumerate(ordered):
+    for segment in ordered:
         start = float(segment.get("start") or 0)
         bucket_index = int(start // CHAPTER_SECONDS)
         text = (segment.get("text") or "").strip()

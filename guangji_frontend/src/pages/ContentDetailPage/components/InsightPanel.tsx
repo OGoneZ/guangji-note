@@ -1,16 +1,17 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BookOpen, ListOrdered, Loader2, MessageCircle, ScrollText, Sparkles } from 'lucide-react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import toast from 'react-hot-toast'
 import LibrarySelect from '@/components/library/LibrarySelect'
+import Markdown from '@/components/Markdown'
 import type { ContentItemDetail } from '@/types/library'
 import {
   askItem,
+  clearAskTurns,
   getChapters,
   getNote,
   getTranscript,
+  listAskTurns,
   listNotes,
   startNote,
   startTranscript,
@@ -54,9 +55,9 @@ export default function InsightPanel({
   }
   const [versionId, setVersionId] = useState('')
   const [question, setQuestion] = useState('')
-  const [exchange, setExchange] = useState<{ role: 'user' | 'assistant'; content: string }[]>([])
-  const [citations, setCitations] = useState<{ seconds: number; label: string }[]>([])
-  const [anchors, setAnchors] = useState<{ block_id: string; label: string }[]>([])
+  // The question currently waiting on the model; the answer itself is stored
+  // server-side once it exists.
+  const [pendingQuestion, setPendingQuestion] = useState('')
 
   const notePending = PENDING.includes(item.note_status)
   const transcriptPending = PENDING.includes(item.transcript_status)
@@ -114,17 +115,36 @@ export default function InsightPanel({
     onError: (err: { msg?: string }) => toast.error(err?.msg || '无法开始转写'),
   })
 
+  const askTurnsQuery = useQuery({
+    queryKey: ['library', 'ask', item.id],
+    queryFn: () => listAskTurns(item.id),
+    enabled: tab === 'ask',
+    retry: false,
+  })
+  const turns = askTurnsQuery.data ?? []
+
   const askMutation = useMutation({
-    mutationFn: (text: string) => askItem(item.id, text, exchange),
-    onSuccess: data => {
-      setExchange(current => [...current, { role: 'assistant', content: data.answer }])
-      setCitations(data.citations)
-      setAnchors(data.anchors ?? [])
+    mutationFn: (text: string) => askItem(item.id, text),
+    onSuccess: (_data, text) => {
+      setPendingQuestion(current => (current === text ? '' : current))
+      queryClient.invalidateQueries({ queryKey: ['library', 'ask', item.id] })
     },
-    onError: (err: { msg?: string }) => {
-      setExchange(current => [...current, { role: 'assistant', content: err?.msg || '问答失败，请稍后再试' }])
-      setCitations([])
+    onError: (err: { msg?: string }, text) => {
+      // Nothing is stored when the model fails, so hand the question back
+      // instead of discarding what the user just typed.
+      setPendingQuestion(current => (current === text ? '' : current))
+      setQuestion(text)
+      toast.error(err?.msg || '问答失败，请稍后再试')
     },
+  })
+
+  const clearAskMutation = useMutation({
+    mutationFn: () => clearAskTurns(item.id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['library', 'ask', item.id] })
+      toast.success('问答记录已清空')
+    },
+    onError: (err: { msg?: string }) => toast.error(err?.msg || '无法清空问答记录'),
   })
 
   const segments = useMemo(() => transcriptQuery.data?.segments ?? [], [transcriptQuery.data])
@@ -279,18 +299,7 @@ export default function InsightPanel({
                 </div>
                 <div className="prose-note text-ink-soft text-[16px] leading-[1.9]">
                   {noteQuery.data ? (
-                    <ReactMarkdown
-                      remarkPlugins={[remarkGfm]}
-                      components={{
-                        table: ({ children }) => (
-                          <div className="lib-table-scroll lib-scroll">
-                            <table>{children}</table>
-                          </div>
-                        ),
-                      }}
-                    >
-                      {noteQuery.data.content}
-                    </ReactMarkdown>
+                    <Markdown>{noteQuery.data.content}</Markdown>
                   ) : (
                     <Loader2 className="text-muted h-4 w-4 animate-spin" />
                   )}
@@ -384,54 +393,87 @@ export default function InsightPanel({
 
         {tab === 'ask' && (
           <div>
-            <p className="text-muted text-[11px] leading-relaxed">
-              回答只依据这份内容的逐字稿，并标注可跳转的时间点。
-            </p>
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-muted text-[11px] leading-relaxed">
+                回答只依据这份内容的逐字稿，并标注可跳转的时间点。问答记录会保存在本地。
+              </p>
+              {turns.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => clearAskMutation.mutate()}
+                  disabled={clearAskMutation.isPending}
+                  className="lib-focus border-line text-muted hover:text-warn shrink-0 rounded border px-2 py-1 text-[10px] disabled:opacity-60"
+                >
+                  {clearAskMutation.isPending ? '清空中…' : '清空记录'}
+                </button>
+              )}
+            </div>
 
             <div className="mt-3 flex flex-col gap-2.5">
-              {exchange.map((message, index) => (
-                <div
-                  key={index}
-                  className={
-                    message.role === 'user'
-                      ? 'bg-accent-soft text-ink max-w-full self-end rounded-lg px-3 py-2 text-[12px] whitespace-pre-wrap'
-                      : 'text-ink-soft max-w-full self-start rounded-lg bg-[#f6f7f3] px-3 py-2 text-[12px] leading-relaxed whitespace-pre-wrap'
-                  }
-                >
-                  {message.content}
+              {turns.length === 0 && !pendingQuestion && (
+                <p className="text-muted text-[12px] leading-relaxed">
+                  还没有提问。可以问它讲了什么、某个结论的依据，或者让它把一段内容用更简单的话解释一遍。
+                </p>
+              )}
+              {turns.map(turn =>
+                turn.role === 'user' ? (
+                  <div
+                    key={turn.id}
+                    className="bg-accent-soft text-ink max-w-full self-end rounded-lg px-3 py-2 text-[12px] whitespace-pre-wrap"
+                  >
+                    {turn.content}
+                  </div>
+                ) : (
+                  <div
+                    key={turn.id}
+                    className="max-w-full self-start rounded-lg bg-[#f6f7f3] px-3 py-2"
+                  >
+                    <Markdown className="prose-note text-ink-soft text-[13px] leading-[1.85]">
+                      {turn.content}
+                    </Markdown>
+                    {(turn.citations.length > 0 || turn.anchors.length > 0) && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {turn.citations.map(citation => (
+                          <button
+                            key={`t-${citation.seconds}`}
+                            type="button"
+                            onClick={() => onSeek(citation.seconds)}
+                            className="lib-focus bg-accent-wash text-accent hover:bg-accent-soft rounded px-1.5 py-0.5 text-[10px] tabular-nums"
+                          >
+                            {citation.label}
+                          </button>
+                        ))}
+                        {turn.anchors.map(anchor => (
+                          <button
+                            key={`b-${anchor.block_id}`}
+                            type="button"
+                            onClick={() => onJumpBlock?.(anchor.block_id)}
+                            className="lib-focus bg-accent-wash text-accent hover:bg-accent-soft rounded px-1.5 py-0.5 text-[10px]"
+                          >
+                            {anchor.label} 段落
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )
+              )}
+              {pendingQuestion && (
+                <div className="bg-accent-soft text-ink max-w-full self-end rounded-lg px-3 py-2 text-[12px] whitespace-pre-wrap">
+                  {pendingQuestion}
                 </div>
-              ))}
+              )}
               {askMutation.isPending && (
                 <span className="text-muted inline-flex items-center gap-1.5 text-[11px]">
                   <Loader2 className="h-3 w-3 animate-spin" /> 正在回答…
                 </span>
               )}
+              {askTurnsQuery.isError && (
+                <p className="text-warn text-[11px] leading-relaxed">
+                  暂时读不到问答记录，可以重新提问或刷新页面。
+                </p>
+              )}
             </div>
-
-            {(citations.length > 0 || anchors.length > 0) && (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {citations.map(citation => (
-                  <button
-                    key={`t-${citation.seconds}`}
-                    type="button"
-                    onClick={() => onSeek(citation.seconds)}
-                    className="lib-focus bg-accent-wash text-accent hover:bg-accent-soft rounded px-1.5 py-0.5 text-[10px] tabular-nums"
-                  >
-                    {citation.label}
-                  </button>
-                ))}
-                {anchors.map(anchor => (
-                  <button
-                    key={`b-${anchor.block_id}`}
-                    type="button"
-                    onClick={() => onJumpBlock?.(anchor.block_id)}
-                    className="lib-focus bg-accent-wash text-accent hover:bg-accent-soft rounded px-1.5 py-0.5 text-[10px]"
-                  >
-                    {anchor.label} 段落
-                  </button>
-                ))}
-              </div>
-            )}
 
             <form
               className="mt-3 flex gap-1.5"
@@ -439,10 +481,8 @@ export default function InsightPanel({
                 event.preventDefault()
                 const text = question.trim()
                 if (!text || askMutation.isPending) return
-                setExchange(current => [...current, { role: 'user', content: text }])
-                setCitations([])
-                setAnchors([])
                 setQuestion('')
+                setPendingQuestion(text)
                 askMutation.mutate(text)
               }}
             >
