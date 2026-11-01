@@ -70,3 +70,141 @@ def test_upload_uses_configured_endpoint_and_normalizes_response(tmp_path, monke
     assert result.raw is not None
     assert _meta(result)["timestamps_available"] is timed
     assert _meta(result)["normalize_numbers"] is False
+
+
+def test_long_audio_is_split_and_offsets_are_global(tmp_path, monkeypatch):
+    monkeypatch.setenv('REMOTE_ASR_CHUNK_SECONDS', '300')
+    from app.transcriber import remote_asr
+    from app.services.processing_progress import reporting
+    audio = tmp_path / 'long.wav'
+    audio.write_bytes(b'audio')
+    monkeypatch.setattr(remote_asr.ffmpeg, 'probe', lambda _: {'format': {'duration': '710'}})
+    monkeypatch.setenv('REMOTE_ASR_TIMESTAMPS', 'true')
+    adapter = RemoteASRTranscriber(url='https://asr.example/transcribe')
+    parts = []
+    def encode(source, target, offset, duration):
+        parts.append((offset, duration))
+        target.write_bytes(b'compressed')
+        return target
+    monkeypatch.setattr(adapter, '_audio_part', encode)
+    monkeypatch.setattr(adapter, '_upload', lambda _: {'text': '片段', 'segments': [{'start': 1, 'end': 3, 'text': '片段'}]})
+    events = []
+    with reporting(lambda stage, details: events.append((stage, details))):
+        result = adapter.transcript(audio)
+    assert parts == [(0, 300), (300, 300), (600, 110)]
+    assert [(segment.start, segment.end) for segment in result.segments] == [(1, 3), (301, 303), (601, 603)]
+    assert result.full_text == '片段\n片段\n片段'
+    assert _meta(result)['timestamps_available'] is True
+    assert events[-1][1]['percent'] == 100
+    assert not parts or not list(tmp_path.glob('*.mp3'))
+
+
+def test_413_splits_rejected_body_but_timeout_is_not_retried(tmp_path, monkeypatch):
+    monkeypatch.setenv('REMOTE_ASR_CHUNK_SECONDS', '300')
+    monkeypatch.setenv('REMOTE_ASR_TIMESTAMPS', 'false')
+    from app.transcriber import remote_asr
+    audio = tmp_path / 'audio.wav'
+    audio.write_bytes(b'audio')
+    monkeypatch.setattr(remote_asr.ffmpeg, 'probe', lambda _: {'format': {'duration': '120'}})
+    adapter = RemoteASRTranscriber(url='https://asr.example/transcribe')
+    lengths = {}
+    def encode(source, target, offset, duration):
+        lengths[str(target)] = duration
+        target.write_bytes(b'small')
+        return target
+    monkeypatch.setattr(adapter, '_audio_part', encode)
+    calls = []
+    def upload(path):
+        calls.append(path)
+        if path == audio:
+            raise httpx.HTTPStatusError('too large', request=httpx.Request('POST', adapter.url), response=httpx.Response(413))
+        return {'text': '没有逐句时间戳'}
+    monkeypatch.setattr(adapter, '_upload', upload)
+    result = adapter.transcript(audio)
+    assert len(calls) == 3  # Original rejected, two smaller accepted chunks.
+    assert _meta(result)['timestamps_available'] is False
+    assert [(s.start, s.end) for s in result.segments] == [(0, 60), (60, 120)]
+    calls.clear()
+    def timeout(path):
+        calls.append(path)
+        raise httpx.ReadTimeout('inference may still be running')
+    monkeypatch.setattr(adapter, '_upload', timeout)
+    with pytest.raises(httpx.ReadTimeout):
+        adapter.transcript(audio)
+    assert len(calls) == 1
+
+
+def test_audio_chunk_encoder_creates_small_playable_mp3(tmp_path):
+    import subprocess
+    from app.transcriber import remote_asr
+    audio = tmp_path / 'audio.wav'
+    subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440',
+                    '-t', '3', '-y', str(audio)], check=True)
+    target = RemoteASRTranscriber._audio_part(audio, tmp_path / 'part.mp3', 1, 1)
+    info = remote_asr.ffmpeg.probe(str(target))
+    assert .9 <= float(info['format']['duration']) <= 1.2
+    assert target.stat().st_size < audio.stat().st_size
+
+
+def test_retry_reuses_completed_parts_after_server_error(tmp_path, monkeypatch):
+    monkeypatch.setenv('REMOTE_ASR_CHUNK_SECONDS', '300')
+    from app.transcriber import remote_asr
+    monkeypatch.setenv('REMOTE_ASR_TIMESTAMPS', 'false')
+    audio = tmp_path / 'audio.wav'
+    audio.write_bytes(b'unique-input')
+    monkeypatch.setattr(remote_asr.ffmpeg, 'probe', lambda _: {'format': {'duration': '601'}})
+    adapter = RemoteASRTranscriber(url='https://asr.example/transcribe', cache_dir=tmp_path / 'cache')
+    calls = []
+    failing = True
+    def encode(source, target, offset, duration):
+        target.write_bytes(str(offset).encode())
+        return target
+    def upload(part):
+        offset = float(part.read_bytes())
+        calls.append(offset)
+        if failing and offset == 300:
+            raise httpx.HTTPStatusError('server error', request=httpx.Request('POST', adapter.url), response=httpx.Response(500))
+        return {'text': f'段落{offset}'}
+    monkeypatch.setattr(adapter, '_audio_part', encode)
+    monkeypatch.setattr(adapter, '_upload', upload)
+    with pytest.raises(ValueError, match='5:00.*HTTP 500'):
+        adapter.transcript(audio)
+    assert calls == [0, 300]  # No blind retry of server errors.
+    failing = False
+    result = adapter.transcript(audio)
+    assert calls == [0, 300, 300, 600]  # First accepted part is never uploaded again.
+    assert len(result.segments) == 3
+    assert result.segments[1].start == 300
+
+
+@pytest.mark.parametrize('explicit_warning', [False, True])
+def test_requested_timestamps_accept_only_explicit_alignment_failure(tmp_path, monkeypatch, explicit_warning):
+    from app.transcriber import remote_asr
+    monkeypatch.setenv('REMOTE_ASR_TIMESTAMPS', 'true')
+    audio = tmp_path / 'sample.mp3'
+    audio.write_bytes(b'audio')
+    monkeypatch.setattr(remote_asr.ffmpeg, 'probe', lambda _: {'format': {'duration': '10'}})
+    payload = {'text': '完整识别文本', 'segments': [], 'timestamps_available': False}
+    if explicit_warning:
+        payload['timestamp_error'] = {'code': 'alignment_failed', 'message': '时间戳对齐失败'}
+    adapter = RemoteASRTranscriber(url='https://asr.example/transcribe')
+    monkeypatch.setattr(adapter, '_upload', lambda _: payload)
+    if not explicit_warning:
+        with pytest.raises(ValueError, match='requested timestamps'):
+            adapter.transcript(audio)
+        return
+    result = adapter.transcript(audio)
+    assert result.full_text == '完整识别文本'
+    assert _meta(result)['timestamps_available'] is False
+    assert _meta(result)['alignment_failed'] is True
+    assert [(s.start, s.end) for s in result.segments] == [(0, 10)]
+
+
+def test_explicit_unavailable_timestamps_discard_untrusted_segments():
+    result = RemoteASRTranscriber.parse_response({
+        'text': '完整文本', 'timestamps_available': False,
+        'segments': [{'start': -1, 'end': 0, 'text': '不能跳转'}],
+        'timestamp_error': {'code': 'alignment_failed'},
+    }, duration=10)
+    assert _meta(result)['timestamps_available'] is False
+    assert [(s.start, s.end, s.text) for s in result.segments] == [(0, 10, '完整文本')]

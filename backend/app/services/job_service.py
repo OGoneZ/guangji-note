@@ -13,6 +13,8 @@ import json
 import os
 import socket
 import traceback
+import threading
+import time
 
 from sqlalchemy import case, select
 from sqlalchemy.orm import Session
@@ -21,6 +23,7 @@ from app.db.engine import SessionLocal
 from app.db.models.library import Asset, ItemSource, Job, LibraryItem, utcnow
 from app.services import archive_service, article_service, note_service, storage, transcript_service
 from app.utils.logger import get_logger
+from app.services.processing_progress import reporting, report
 
 logger = get_logger(__name__)
 
@@ -55,7 +58,12 @@ def _iso(value: datetime | None) -> str | None:
 
 
 def job_dto(job: Job) -> dict:
+    try:
+        progress = json.loads(job.payload or "{}").get("_progress") or {}
+    except (ValueError, TypeError):
+        progress = {}
     return {
+        "progress": progress,
         "id": job.id,
         "item_id": job.item_id,
         "kind": job.kind,
@@ -203,6 +211,10 @@ def retry_job(db: Session, job_id: str) -> Job:
     job.lease_owner = None
     job.lease_expires_at = None
     job.finished_at = None
+    job.started_at = None
+    payload = json.loads(job.payload or "{}")
+    payload.pop("_progress", None)
+    job.payload = json.dumps(payload, ensure_ascii=False)
     item = db.get(LibraryItem, job.item_id)
     if item is not None:
         if job.kind == "note":
@@ -307,6 +319,71 @@ def _set_stage(job_id: str, stage: str, status: str | None = None) -> None:
         db.commit()
 
 
+def _apply_metadata(db, item, metadata):
+    if not metadata or item is None:
+        return
+    changed = False
+    title = (metadata.get("title") or "").strip()
+    if title and (not item.title or item.title.startswith(("http://", "https://"))):
+        item.title = title[:500]
+        changed = True
+    if not item.author and metadata.get("author"):
+        item.author = metadata["author"][:200]
+        changed = True
+    if not item.excerpt and metadata.get("excerpt"):
+        item.excerpt = metadata["excerpt"][:180]
+        changed = True
+    if not item.duration_seconds and metadata.get("duration"):
+        item.duration_seconds = float(metadata["duration"])
+        changed = True
+    if changed:
+        item.updated_at = utcnow()
+        from app.services.library_service import index_item_search
+        db.flush()
+        index_item_search(db, item.id)
+
+
+def _refresh_metadata(job_id, item_id, platform, url, scratch):
+    with SessionLocal() as db:
+        item = db.get(LibraryItem, item_id)
+        needs_title = item is not None and (not item.title or item.title.startswith(("http://", "https://")))
+    if not needs_title:
+        return
+    report("reading_metadata", message="正在读取视频标题、作者和时长")
+    try:
+        metadata = archive_service.fetch_metadata(platform, url, scratch)
+        with SessionLocal() as db:
+            _apply_metadata(db, db.get(LibraryItem, item_id), metadata)
+            db.commit()
+    except Exception:
+        logger.info("video metadata unavailable; processing continues for %s", item_id)
+
+
+def _progress_sink(job_id):
+    last_write = 0.0
+    last_stage = None
+    def update(stage, details):
+        nonlocal last_write, last_stage
+        now = time.monotonic()
+        if stage == last_stage and now - last_write < 1 and details.get("percent") != 100:
+            return
+        last_write, last_stage = now, stage
+        with SessionLocal() as db:
+            job = db.get(Job, job_id)
+            if job is None or job.status != "running":
+                return
+            metadata = details.pop("metadata", None)
+            if metadata:
+                _apply_metadata(db, db.get(LibraryItem, job.item_id), metadata)
+            payload = json.loads(job.payload or "{}")
+            payload["_progress"] = {"stage": stage, **details}
+            job.payload = json.dumps(payload, ensure_ascii=False)
+            job.stage = stage
+            job.lease_expires_at = utcnow() + timedelta(seconds=LEASE_SECONDS)
+            db.commit()
+    return update
+
+
 def _cancelled(job_id: str) -> bool:
     with SessionLocal() as db:
         job = db.get(Job, job_id)
@@ -364,13 +441,21 @@ def execute_archive(job_id: str) -> None:
             _publish_records(job_id, item_id, reused, platform, url, title)
             return
 
+        _refresh_metadata(job_id, item_id, platform, url, scratch)
         _set_stage(job_id, "downloading", "running")
         downloaded = archive_service.download_media(
             platform, url, scratch, max_height=job_payload.get("max_height") or None
         )
         metadata = scratch / "source.json"
-        if expected_duration is None and metadata.is_file():
-            expected_duration = json.loads(metadata.read_text()).get("duration")
+        if metadata.is_file():
+            source_info = json.loads(metadata.read_text())
+            if expected_duration is None:
+                expected_duration = source_info.get("duration")
+            with SessionLocal() as db:
+                current = db.get(LibraryItem, item_id)
+                _apply_metadata(db, current, source_info)
+                title = current.title if current else title
+                db.commit()
         if _cancelled(job_id):
             _finish(job_id, "canceled", stage="canceled")
             return
@@ -558,12 +643,26 @@ def execute_job(job_id: str) -> None:
         if job is None:
             return
         kind = job.kind
-    if kind == "transcript":
-        _execute_transcript(job_id)
-    elif kind == "note":
-        _execute_note(job_id)
-    else:
-        execute_archive(job_id)
+    stopped = threading.Event()
+    def heartbeat():
+        while not stopped.wait(min(30, max(1, LEASE_SECONDS / 3))):
+            with SessionLocal() as db:
+                current = db.get(Job, job_id)
+                if current is None or current.status != "running" or current.lease_owner != OWNER:
+                    return
+                current.lease_expires_at = utcnow() + timedelta(seconds=LEASE_SECONDS)
+                db.commit()
+    threading.Thread(target=heartbeat, daemon=True).start()
+    try:
+        with reporting(_progress_sink(job_id)):
+            if kind == "transcript":
+                _execute_transcript(job_id)
+            elif kind == "note":
+                _execute_note(job_id)
+            else:
+                execute_archive(job_id)
+    finally:
+        stopped.set()
 
 
 def _execute_transcript(job_id: str) -> None:
@@ -589,7 +688,9 @@ def _execute_transcript(job_id: str) -> None:
         return
 
     try:
-        _set_stage(job_id, "transcribing", "running")
+        scratch = storage.work_dir(job_id)
+        _refresh_metadata(job_id, item_id, platform, url, scratch)
+        _set_stage(job_id, "checking_subtitles", "running")
         payload = transcript_service.transcribe(item, platform, url)
         if _cancelled(job_id):
             _finish(job_id, "canceled", stage="canceled")
@@ -625,6 +726,8 @@ def _execute_transcript(job_id: str) -> None:
         logger.error(f"transcript job {job_id} crashed: {exc}\n{traceback.format_exc()}")
         _finish(job_id, "failed", stage="failed", code="internal_error",
                 message="转写过程出现未预期错误", archive_status="failed")
+    finally:
+        storage.remove_work_dir(job_id)
 
 
 def _execute_note(job_id: str) -> None:
@@ -754,5 +857,7 @@ async def worker_loop(stop: asyncio.Event) -> None:
         task = asyncio.create_task(asyncio.to_thread(execute_job, claimed))
         running.add(task)
 
-    for task in running:
-        task.cancel()
+    # Cancelling asyncio.to_thread does not stop its Python thread. Drain the
+    # current jobs before exiting so a restarted server cannot overlap them.
+    if running:
+        await asyncio.gather(*running, return_exceptions=True)

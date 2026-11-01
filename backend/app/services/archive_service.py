@@ -21,6 +21,7 @@ import yt_dlp
 
 from app.downloaders.base import YDL_RETRY_OPTS
 from app.services import storage
+from app.services.processing_progress import report
 from app.services.cookie_manager import CookieConfigManager
 
 ARCHIVABLE_PLATFORMS = {"bilibili", "youtube", "douyin", "kuaishou"}
@@ -86,12 +87,44 @@ def _ydl_options(platform: str, output_dir: Path, max_height: int | None = None)
     return options
 
 
+def source_metadata(info: dict) -> dict:
+    return {"title": info.get("title") or "", "author": info.get("uploader") or info.get("channel") or "",
+            "duration": info.get("duration"), "excerpt": (info.get("description") or "")[:180]}
+
+
+def fetch_metadata(platform: str, url: str, output_dir: Path) -> dict:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    options = _ydl_options(platform, output_dir)
+    options.update(skip_download=True, socket_timeout=15, retries=1, extractor_retries=1)
+    with yt_dlp.YoutubeDL(options) as ydl:
+        return source_metadata(ydl.extract_info(url, download=False))
+
+
+def _download_progress(output_dir: Path):
+    def update(event):
+        info = event.get("info_dict") or {}
+        metadata = source_metadata(info)
+        if metadata["title"]:
+            (output_dir / "source.json").write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
+        downloaded = event.get("downloaded_bytes") or 0
+        total = event.get("total_bytes") or event.get("total_bytes_estimate")
+        report("downloading", downloaded_bytes=downloaded, total_bytes=total,
+               percent=round(min(100, 100 * downloaded / total), 1) if total else None,
+               speed=event.get("speed"), eta=event.get("eta"),
+               message="正在下载音视频文件", metadata=metadata)
+    return update
+
+
 def download_media(platform: str, url: str, output_dir: Path, max_height: int | None = None) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     try:
-        with yt_dlp.YoutubeDL(_ydl_options(platform, output_dir, max_height)) as ydl:
+        options = _ydl_options(platform, output_dir, max_height)
+        options["progress_hooks"] = [_download_progress(output_dir)]
+        with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=True)
-            (output_dir / "source.json").write_text(json.dumps({"duration": info.get("duration")}), encoding="utf-8")
+            metadata = source_metadata(info)
+            (output_dir / "source.json").write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
+            report("merging", message="正在合并音视频", metadata=metadata)
     except Exception as exc:  # yt-dlp raises DownloadError and friends
         raise ArchiveError("download_failed", f"下载原始内容失败：{exc}", retryable=True) from exc
 
@@ -106,7 +139,8 @@ def download_audio(platform: str, url: str, output_dir: Path) -> Path:
     ensure_archivable(platform)
     output_dir.mkdir(parents=True, exist_ok=True)
     options = _ydl_options(platform, output_dir)
-    options.update(format="bestaudio[ext=m4a]/bestaudio/best", outtmpl=str(output_dir / "audio.%(ext)s"))
+    options.update(format="bestaudio[ext=m4a]/bestaudio/best", outtmpl=str(output_dir / "audio.%(ext)s"),
+                   progress_hooks=[_download_progress(output_dir)])
     try:
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=True)

@@ -42,7 +42,10 @@ def _schema():
 
 
 @pytest.fixture()
-def client():
+def client(monkeypatch):
+    from app.services import archive_service
+    # Metadata is an external boundary, just like downloads and inference.
+    monkeypatch.setattr(archive_service, "fetch_metadata", lambda *_: {})
     from fastapi.testclient import TestClient
 
     from app import create_app

@@ -97,7 +97,6 @@ async def lifespan(app: FastAPI):
     yield
 
     worker_stop.set()
-    worker_task.cancel()
     try:
         await worker_task
     except (asyncio.CancelledError, Exception):

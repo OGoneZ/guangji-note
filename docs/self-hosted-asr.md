@@ -48,7 +48,8 @@ SUMMARY_TRUST_ENV=false
 
 服务支持 multipart 表单 `timestamps=true`，返回 `text`、`language` 和
 `segments: [{start: 秒, end: 秒, text: 文字}]`。广记 默认配置开启时间戳，
-请求未返回时间戳时明确报错，不静默降级。命令行会保存
+如果服务明确返回 `timestamps_available=false` 和 `timestamp_error.code=alignment_failed`，
+保留识别全文并禁用精确跳转；没有明确标记却缺少请求的时间戳时仍报错。命令行会保存
 `transcript.timestamped.txt` 并在总结中生成可回看的 B站时间链接。
 
 服务继续使用 Mano-ASR 的原始识别，另用 Qwen3-ForcedAligner 对齐音频。
@@ -91,3 +92,13 @@ SRT 字幕、总结笔记和离线播放页 `index.html`。双击播放页即可
 自动归档目前只接在命令行链路（`verify_bilibili.py`）中，网页任务与 Tauri 桌面端
 尚未接入该步骤。网页与 CLI 复用同一批底层适配器（下载器、`NoteGenerator`、转写器），
 但属于不同入口，CLI 的归档能力不代表网页任务也会归档。
+
+## 长音频、进度与断点恢复
+
+收藏库的远程 ASR 默认把长音频切成 **60 秒**、单声道 16kHz/64kbps MP3 分段；整条音频不再以大 WAV 一次上传。可通过 `REMOTE_ASR_CHUNK_SECONDS`（默认 60）和 `REMOTE_ASR_MAX_UPLOAD_BYTES`（默认 8 MiB）调整。服务端可能同时限制单次大小和时长；当前部署 `/v1/audio/transcriptions/temp` 的时长上限为 600 秒。
+
+分段结果会合并为完整逐字稿，时间戳加回各段在原视频中的偏移。只有服务实际提供可靠对齐结果时才启用精确跳转。明确的 HTTP 413 会缩小分段；超时与 HTTP 5xx 不会盲目重复提交。
+
+收藏库将成功分段按输入音频和请求配置的指纹保存在条目目录 `transcript_parts/`，重试可复用成功结果。中途失败不会发布不完整逐字稿或生成基于缺失内容的笔记。更改来源、语言、时间戳选项或服务地址后不会误用旧结果。
+
+详情页直接展示归档、转写与笔记的阶段、用时、错误和重试入口；有可测量进度时显示下载字节数或已识别音频秒数，尚无百分比的操作显示等待状态。

@@ -16,8 +16,10 @@ from app.db.models.library import LibraryItem, Transcript, utcnow
 from app.services.constant import SUPPORT_PLATFORM_MAP
 from app.services.transcriber_config_manager import TranscriberConfigManager
 from app.transcriber.transcriber_provider import get_transcriber
+from app.transcriber.remote_asr import RemoteASRTranscriber
 from app.utils.logger import get_logger
 from app.services import archive_service, storage
+from app.services.processing_progress import report
 
 logger = get_logger(__name__)
 
@@ -85,8 +87,10 @@ def _segments_payload(segments) -> list[dict]:
 
 def transcribe(item: LibraryItem, platform: str, url: str) -> dict:
     """Blocking: subtitles → ASR. Returns the transcript payload to persist."""
+    report("checking_subtitles", message="正在检查平台字幕，优先使用现成字幕")
     subtitle = platform_subtitles(platform, url)
     if subtitle is not None:
+        report("saving_transcript", message="已取得平台字幕，正在保存逐字稿")
         segments = _segments_payload(subtitle.segments)
         return {
             "language": subtitle.language or "",
@@ -101,13 +105,18 @@ def transcribe(item: LibraryItem, platform: str, url: str) -> dict:
         with TemporaryDirectory(prefix=f"transcript-{item.id}-", dir=storage.work_root()) as temporary:
             scratch = Path(temporary)
             video = archived_video(item.id)
+            report("extracting_audio" if video else "downloading", message="没有可用字幕，正在准备转写音轨")
             audio = (extract_audio(video, scratch / "audio.wav") if video else
                      archive_service.download_audio(platform, url, scratch))
             transcriber = get_transcriber(
                 transcriber_type=config.get("transcriber_type"),
                 model_size=config.get("whisper_model_size"),
             )
-            result = transcriber.transcript(str(audio))
+            report("transcribing", message="正在进行语音识别")
+            if isinstance(transcriber, RemoteASRTranscriber):
+                result = transcriber.transcript(str(audio), cache_dir=storage.item_dir(item.id) / "transcript_parts")
+            else:
+                result = transcriber.transcript(str(audio))
     except TranscriptError:
         raise
     except Exception as exc:  # noqa: BLE001
