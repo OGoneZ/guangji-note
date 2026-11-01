@@ -182,7 +182,8 @@
 .detail-metadata summary::-webkit-details-marker {
   display: none;
 }
-.detail-metadata[open] summary svg:last-child {
+/* Only the chevron turns; `svg:last-child` also matched the badge icons. */
+.detail-metadata[open] summary .detail-chevron {
   transform: rotate(180deg);
 }
 @media (prefers-reduced-motion: no-preference) {

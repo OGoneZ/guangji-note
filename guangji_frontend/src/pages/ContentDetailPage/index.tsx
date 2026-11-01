@@ -80,6 +80,7 @@ export default function ContentDetailPage() {
   const [noteLoadedFor, setNoteLoadedFor] = useState('')
   const [focus, setFocus] = useState(false)
   const [thoughtsOpen, setThoughtsOpen] = useState(false)
+  const [confirmTrashOpen, setConfirmTrashOpen] = useState(false)
   const detailRef = useRef<HTMLDivElement>(null)
   const toolbarRef = useRef<HTMLElement>(null)
   const seekRef = useRef<((seconds: number) => void) | null>(null)
@@ -317,7 +318,7 @@ export default function ContentDetailPage() {
             </button>
             <button
               type="button"
-              onClick={() => remove.mutate()}
+              onClick={() => setConfirmTrashOpen(true)}
               className="lib-focus border-line bg-paper text-ink-soft hover:text-warn inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border px-3 py-1.5 text-[12px] hover:bg-[#f7ece6]"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -448,7 +449,9 @@ export default function ContentDetailPage() {
                   </h1>
                   <div className="text-muted mt-2 flex flex-wrap items-center gap-3 text-[12px]">
                     {item.kind === 'video' && (
-                      <span className="text-accent">{PLATFORM_LABEL[item.platform] ?? item.platform}</span>
+                      <span className="text-accent">
+                        {PLATFORM_LABEL[item.platform] ?? item.platform}
+                      </span>
                     )}
                     <span>{item.author || '未知作者'}</span>
                     <span>收藏于 {item.created_at.slice(0, 10)}</span>
@@ -528,7 +531,8 @@ export default function ContentDetailPage() {
                       <ArchiveBadge status={item.archive_status} />
                       <NoteBadge status={item.note_status} />
                       <span className="ml-auto inline-flex items-center gap-1.5">
-                        导出与归档 <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                        导出与归档{' '}
+                        <ChevronDown className="detail-chevron h-3.5 w-3.5" aria-hidden="true" />
                       </span>
                     </summary>
                   )}
@@ -767,6 +771,44 @@ export default function ContentDetailPage() {
           </Dialog.Content>
         </Dialog.Portal>
       )}
+
+      {/*
+       * A destructive action asks first, in the product's own dialog rather than
+       * a browser confirm(): the button sits next to 星标 / 专注模式 and was far
+       * too easy to hit by accident.
+       */}
+      <Dialog.Root open={confirmTrashOpen} onOpenChange={setConfirmTrashOpen}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-[#1b2a22]/30" />
+          <Dialog.Content className="border-line bg-paper text-ink fixed top-1/2 left-1/2 z-50 w-[min(420px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-[var(--radius-card)] border p-6 shadow-[0_20px_60px_rgba(25,45,35,0.24)] focus:outline-none">
+            <div className="flex items-start gap-3">
+              <span className="text-warn mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#f7ece6]">
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <Dialog.Title className="text-[16px] font-semibold">移入回收站？</Dialog.Title>
+                <Dialog.Description className="text-muted mt-2 text-[12px] leading-relaxed [overflow-wrap:anywhere]">
+                  「{item.title}
+                  」会从收藏库移到回收站，笔记与本地归档会保留，之后可以在回收站里恢复。
+                </Dialog.Description>
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-2">
+              <Dialog.Close className="lib-focus border-line text-ink-soft hover:bg-accent-soft rounded-[var(--radius-control)] border px-3.5 py-2 text-[12px]">
+                取消
+              </Dialog.Close>
+              <button
+                type="button"
+                onClick={() => remove.mutate()}
+                disabled={remove.isPending}
+                className="lib-focus bg-warn rounded-[var(--radius-control)] px-3.5 py-2 text-[12px] font-medium text-white hover:brightness-95 disabled:opacity-60"
+              >
+                {remove.isPending ? '正在移入…' : '移入回收站'}
+              </button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </Dialog.Root>
   )
 }

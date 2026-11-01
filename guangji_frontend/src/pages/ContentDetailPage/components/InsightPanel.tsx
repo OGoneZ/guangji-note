@@ -4,6 +4,7 @@ import { BookOpen, ListOrdered, Loader2, MessageCircle, ScrollText, Sparkles } f
 import toast from 'react-hot-toast'
 import LibrarySelect from '@/components/library/LibrarySelect'
 import Markdown from '@/components/Markdown'
+import { BLOCK_SCHEME, SEEK_SCHEME, linkifyCitations } from '@/lib/markdown'
 import type { ContentItemDetail } from '@/types/library'
 import {
   askItem,
@@ -428,33 +429,23 @@ export default function InsightPanel({
                     key={turn.id}
                     className="max-w-full self-start rounded-lg bg-[#f6f7f3] px-3 py-2"
                   >
-                    <Markdown className="prose-note text-ink-soft text-[13px] leading-[1.85]">
-                      {turn.content}
+                    {/*
+                     * The citation belongs to the sentence it supports, so the
+                     * answer's own [mm:ss] is the control. A separate chip row
+                     * forced the reader to map a label back onto the text.
+                     */}
+                    <Markdown
+                      className="prose-note text-ink-soft text-[13px] leading-[1.85]"
+                      onAnchor={href => {
+                        if (href.startsWith(SEEK_SCHEME))
+                          onSeek(Number(href.slice(SEEK_SCHEME.length)))
+                        else if (href.startsWith(BLOCK_SCHEME)) {
+                          onJumpBlock?.(href.slice(BLOCK_SCHEME.length))
+                        }
+                      }}
+                    >
+                      {linkifyCitations(turn.content, turn.anchors)}
                     </Markdown>
-                    {(turn.citations.length > 0 || turn.anchors.length > 0) && (
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {turn.citations.map(citation => (
-                          <button
-                            key={`t-${citation.seconds}`}
-                            type="button"
-                            onClick={() => onSeek(citation.seconds)}
-                            className="lib-focus bg-accent-wash text-accent hover:bg-accent-soft rounded px-1.5 py-0.5 text-[10px] tabular-nums"
-                          >
-                            {citation.label}
-                          </button>
-                        ))}
-                        {turn.anchors.map(anchor => (
-                          <button
-                            key={`b-${anchor.block_id}`}
-                            type="button"
-                            onClick={() => onJumpBlock?.(anchor.block_id)}
-                            className="lib-focus bg-accent-wash text-accent hover:bg-accent-soft rounded px-1.5 py-0.5 text-[10px]"
-                          >
-                            {anchor.label} 段落
-                          </button>
-                        ))}
-                      </div>
-                    )}
                   </div>
                 )
               )}
