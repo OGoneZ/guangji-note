@@ -19,7 +19,14 @@ from sqlalchemy.orm import Session
 
 from app.db.engine import SessionLocal
 from app.db.models.library import Asset, ItemSource, Job, LibraryItem, utcnow
-from app.services import archive_service, article_service, note_service, storage, transcript_service
+from app.services import (
+    archive_service,
+    article_service,
+    note_service,
+    storage,
+    transcript_service,
+    wechat_article,
+)
 from app.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -391,7 +398,7 @@ def execute_archive(job_id: str) -> None:
     except (archive_service.ArchiveError, article_service.ArticleError) as exc:
         logger.warning(f"archive job {job_id} failed: {exc.code} {exc.message}")
         _finish(job_id, "failed", stage="failed", code=exc.code, message=exc.message,
-                archive_status="failed")
+                archive_status="failed", source_status=getattr(exc, "source_status", None))
     except Exception as exc:  # noqa: BLE001 - a worker must never die silently
         logger.error(f"archive job {job_id} crashed: {exc}\n{traceback.format_exc()}")
         _finish(job_id, "failed", stage="failed", code="internal_error",
@@ -409,7 +416,7 @@ def _archive_article(job_id: str, item_id: str, url: str, platform: str, title: 
         return
 
     _set_stage(job_id, "extracting", "running")
-    extracted = article_service.extract(html, final_url)
+    extracted, extra, threshold = _extract_article_by_source(html, final_url)
     if _cancelled(job_id):
         _finish(job_id, "canceled", stage="canceled")
         return
@@ -419,6 +426,8 @@ def _archive_article(job_id: str, item_id: str, url: str, platform: str, title: 
         item_id,
         extracted,
         {"platform": platform or "web", "source_url": url},
+        extra=extra,
+        min_text_chars=threshold,
     )
 
     with SessionLocal() as db:
@@ -461,6 +470,30 @@ def _archive_article(job_id: str, item_id: str, url: str, platform: str, title: 
         job.lease_expires_at = None
         db.commit()
     logger.info(f"article job {job_id} → ready ({title[:40]})")
+
+
+def _extract_article_by_source(html: str, final_url: str):
+    """Pick the extractor for the page we actually landed on.
+
+    WeChat gets its own extractor because the domain's failure modes are the
+    inverse of a normal site: the body is in a fixed container, but a third of
+    the links are platform error pages served with HTTP 200 and another third
+    have no body DOM at all. The decision is made from the final URL, so a post
+    that redirects off the WeChat host falls back to the generic extractor.
+    Returns ``(extracted, extra_metadata, threshold)``.
+    """
+    if wechat_article.is_wechat_url(final_url):
+        article = wechat_article.extract(html, final_url)
+        extra = {
+            "kind": article.kind,
+            "heading_source": article.heading_source,
+            "account": article.account,
+            "published_at": article.published_at,
+        }
+        # A text share's whole body can be 13 characters; only the blocks matter.
+        threshold = 0 if article.kind in ("short", "image_only") else None
+        return article, extra, threshold
+    return article_service.extract(html, final_url), None, None
 
 
 def _publish_records(job_id: str, item_id: str, published: dict, platform: str, url: str, title: str) -> None:
@@ -517,6 +550,7 @@ def _finish(
     code: str = "",
     message: str = "",
     archive_status: str | None = None,
+    source_status: str | None = None,
 ) -> None:
     with SessionLocal() as db:
         job = db.get(Job, job_id)
@@ -531,6 +565,10 @@ def _finish(
         job.lease_expires_at = None
         item = db.get(LibraryItem, job.item_id)
         if item is not None:
+            if source_status:
+                # "deleted" / "violation" / "risk_control" are page states, not
+                # extraction failures: the reader has to be able to say so.
+                item.source_status = source_status
             target = archive_status
             current = _get_status(item, job.kind)
             if target is None and status == "canceled" and current != "ready":
