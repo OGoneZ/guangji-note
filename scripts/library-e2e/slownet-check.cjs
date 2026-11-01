@@ -36,10 +36,11 @@ const assert = require('node:assert/strict');
   await page.getByRole('button', { name: '专注模式' }).first().click();
   await page.waitForTimeout(500);
   const headerText = await page.locator('header').first().innerText();
-  for (const label of ['稍后看', '星标', '移入回收站']) {
+  for (const label of ['返回收藏库', '稍后看', '星标', '移入回收站']) {
     assert.equal(headerText.includes(label), false, `专注模式不应保留「${label}」`);
   }
   assert.match(headerText, /退出专注/);
+  assert.equal(await page.locator('a[href*="/export"]').count(), 0, '专注模式不应保留导出入口');
   assert.equal(await page.locator('aside').evaluateAll(n => n.filter(x => x.getBoundingClientRect().width > 0).length), 0);
   console.log('OK focus mode only keeps player + exit');
 
@@ -57,6 +58,17 @@ const assert = require('node:assert/strict');
   const onboardText = await page.locator('body').innerText();
   assert.doesNotMatch(onboardText, /undefined/, '首启引导不应出现 undefined');
   console.log('OK settings + onboarding show a real archive label');
+
+  // A link-only bookmark must not offer an archive action that always fails.
+  const linkItem = await (await fetch('http://127.0.0.1:8483/api/library/items', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: 'https://example.com', title: '仅链接示例' }),
+  })).json();
+  await page.goto(`http://127.0.0.1:3015/items/${linkItem.data.item.id}`, { waitUntil: 'domcontentloaded' });
+  await page.getByText('这篇文章目前只有链接').waitFor({ timeout: 20000 });
+  assert.equal(await page.getByRole('button', { name: /归档正文/ }).count(), 0, '仅链接条目不应提供归档按钮');
+  await fetch(`http://127.0.0.1:8483/api/library/items/${linkItem.data.item.id}/trash`, { method: 'POST' });
+  console.log('OK link-only bookmark has no dead archive action');
 
   await browser.close();
 })().catch(e => { console.error(e); process.exit(1); });

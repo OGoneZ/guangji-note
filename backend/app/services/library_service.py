@@ -414,7 +414,11 @@ def index_item_search(db: Session, item_id: str) -> None:
     if item is None:
         return
     transcript = db.get(Transcript, item_id)
-    body = (transcript.full_text if transcript and transcript.full_text else "") or _article_body_text(item_id)
+    body = (transcript.full_text if transcript and transcript.full_text else "") or item.body_text or ""
+    if not body:
+        body = _article_body_text(item_id)
+        if body:
+            item.body_text = body
     note = " ".join(
         row.content for row in db.execute(
             select(NoteVersion).where(NoteVersion.item_id == item_id)
@@ -564,6 +568,7 @@ def list_items(
                 | LibraryItem.id.in_(
                     select(Transcript.item_id).where(Transcript.full_text.ilike(needle))
                 )
+                | LibraryItem.body_text.ilike(needle)
                 | LibraryItem.id.in_(
                     select(NoteVersion.item_id).where(NoteVersion.content.ilike(needle))
                 )

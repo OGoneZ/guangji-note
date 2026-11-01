@@ -514,3 +514,41 @@ def test_article_anchors_use_real_block_ids(client, monkeypatch, provider):
     for anchor in anchors:
         assert anchor["block_id"] in real_ids, f"锚点必须是真实 block id，得到 {anchor['block_id']}"
     assert len(anchors) == 1, "不存在的段落号应被丢弃"
+
+
+# --------------------------------------------------------------------------
+# 16. article search survives ordinary item updates
+# --------------------------------------------------------------------------
+
+def test_article_search_survives_item_updates(client, monkeypatch):
+    item_id = _item(client, "https://example.com/posts/durable-search")
+    monkeypatch.setattr(article_service, "fetch_html", lambda url: (url, ARTICLE_HTML))
+    monkeypatch.setattr(article_service, "download_images", lambda images, iid: {})
+    job = client.post(f"/api/library/items/{item_id}/archive").json()["data"]["job"]
+    job_service.execute_job(job["id"])
+
+    phrase = "未来的自己留下"
+    assert [i["id"] for i in client.get("/api/library/items", params={"q": phrase}).json()["data"]["items"]] == [item_id]
+
+    # A star / tag / later / trash cycle must not blank the indexed body.
+    client.patch(f"/api/library/items/{item_id}", json={"starred": True})
+    assert [i["id"] for i in client.get("/api/library/items", params={"q": phrase}).json()["data"]["items"]] == [item_id]
+
+    client.patch(f"/api/library/items/{item_id}", json={"tags": ["搜索"]})
+    assert [i["id"] for i in client.get("/api/library/items", params={"q": phrase}).json()["data"]["items"]] == [item_id]
+
+    client.post(f"/api/library/items/{item_id}/trash")
+    trashed = client.get("/api/library/items", params={"q": phrase, "trashed": "true"}).json()["data"]["items"]
+    assert [i["id"] for i in trashed] == [item_id]
+
+
+def test_short_query_matches_article_body(client, monkeypatch):
+    item_id = _item(client, "https://example.com/posts/short-query")
+    monkeypatch.setattr(article_service, "fetch_html", lambda url: (url, ARTICLE_HTML))
+    monkeypatch.setattr(article_service, "download_images", lambda images, iid: {})
+    job = client.post(f"/api/library/items/{item_id}/archive").json()["data"]["job"]
+    job_service.execute_job(job["id"])
+
+    # Two characters go through the LIKE fallback, which must include the body.
+    hits = client.get("/api/library/items", params={"q": "收藏"}).json()["data"]["items"]
+    assert [i["id"] for i in hits] == [item_id]

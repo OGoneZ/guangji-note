@@ -161,6 +161,7 @@ export default function ContentDetailPage() {
   return (
     <div className="lib-scroll h-screen overflow-y-auto bg-canvas text-ink">
       <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-line bg-canvas/95 px-6 py-3 backdrop-blur">
+        {!focus && (
         <button
           type="button"
           onClick={() => {
@@ -180,6 +181,7 @@ export default function ContentDetailPage() {
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           返回收藏库
         </button>
+        )}
         <div className={`ml-auto flex items-center gap-1.5 ${focus ? 'hidden' : ''}`}>
           <button
             type="button"
@@ -263,20 +265,24 @@ export default function ContentDetailPage() {
                     : '这篇文章目前只有链接'}
               </p>
               <p className="mx-auto mt-2 max-w-[420px] text-[12px] leading-relaxed text-muted">
-                {item.archive_status === 'failed'
-                  ? '可能是原页面需要登录、已下架，或是动态页面。收藏和笔记都还在，可以稍后重试。'
-                  : '正文快照尚未生成。原链接失效后，这篇文章将无法再读到内容。'}
+                {item.kind === 'link'
+                  ? '这条收藏只保存了链接，没有可自动抓取的正文。你仍然可以保留它，稍后自己阅读。'
+                  : item.archive_status === 'failed'
+                    ? '可能是原页面需要登录、已下架，或是动态页面。收藏和笔记都还在，可以稍后重试。'
+                    : '正文快照尚未生成。原链接失效后，这篇文章将无法再读到内容。'}
               </p>
               <div className="mt-5 flex flex-wrap justify-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => archive.mutate()}
-                  disabled={archive.isPending}
-                  className="lib-focus inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-accent px-3.5 py-2 text-[12px] font-medium text-white hover:bg-accent-strong disabled:opacity-60"
-                >
-                  <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                  {archive.isPending ? '正在排队…' : item.archive_status === 'failed' ? '重试归档' : '归档正文'}
-                </button>
+                {item.kind !== 'link' && (
+                  <button
+                    type="button"
+                    onClick={() => archive.mutate()}
+                    disabled={archive.isPending}
+                    className="lib-focus inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-accent px-3.5 py-2 text-[12px] font-medium text-white hover:bg-accent-strong disabled:opacity-60"
+                  >
+                    <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                    {archive.isPending ? '正在排队…' : item.archive_status === 'failed' ? '重试归档' : '归档正文'}
+                  </button>
+                )}
                 {item.source_url && (
                   <a
                     href={item.source_url}
@@ -380,6 +386,7 @@ export default function ContentDetailPage() {
                 </button>
               )}
 
+            {!focus && (
             <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
               <span className="text-muted">导出</span>
               {[
@@ -418,6 +425,7 @@ export default function ContentDetailPage() {
                 </span>
               )}
             </div>
+            )}
           </section>
 
           {item.kind === 'video' && item.archive_status !== 'ready' && (

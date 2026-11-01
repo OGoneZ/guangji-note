@@ -50,6 +50,9 @@ class LibraryItem(Base):
     author = Column(String(200), nullable=False, default="")
     canonical_url = Column(Text, nullable=False, default="")
     excerpt = Column(Text, nullable=False, default="")
+    # Article snapshots keep their text here so the search index survives
+    # ordinary item updates (star / tag / trash) that fire the FTS triggers.
+    body_text = Column(Text, nullable=False, default="")
     cover_asset_id = Column(String(32), nullable=True)
     duration_seconds = Column(Float, nullable=True)
     reading_seconds = Column(Integer, nullable=True)

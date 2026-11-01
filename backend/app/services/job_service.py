@@ -356,6 +356,11 @@ def _archive_article(job_id: str, item_id: str, url: str, platform: str, title: 
         if not (item.author or "").strip():
             item.author = (article.get("author") or "")[:200]
         item.reading_seconds = article["reading_seconds"]
+        item.body_text = " ".join(
+            (block.get("text") or "").strip()
+            for block in article["blocks"]
+            if block.get("type") != "image"
+        )[:200_000]
         item.archive_status = "ready"
         item.source_status = "accessible"
         item.updated_at = utcnow()

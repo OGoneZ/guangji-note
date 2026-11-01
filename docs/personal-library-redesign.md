@@ -526,6 +526,15 @@ P1 内部按三步交付：先设计系统与空库首页，再服务端收藏�
 | 专注模式未收起头部操作 | 进入专注后头部只保留「退出专注（Esc）」，返回/稍后看/星标/删除全部隐藏 | slownet-check 断言头部不含「稍后看/星标/移入回收站」且含「退出专注」 |
 | 旧 API 仍挂载 | 新增 `/settings/status`、`/settings/transcriber`、提供商测试/删除、模型删除等端点；`create_app` 只挂载 `library` 与 `settings`；前端 `system`/`settings` 服务与扩展 `logic/api.ts` 全部改调 `/settings/*` | `grep` 无 `sys_health`/`deploy_status`/`add_provider`/`model_list`/`transcriber_config` 调用；`/sys_check` 作为唯一就绪探针保留在新路由；pytest 175、扩展 typecheck 通过 |
 
+### 第七轮返工（第八次审计后）
+
+| 审计点 | 处理 | 证据 |
+| --- | --- | --- |
+| 文章正文索引会被条目更新清空 | 新增 `library_items.body_text`（迁移 0005），归档时写入；FTS 触发器改为 `COALESCE(transcripts.full_text, library_items.body_text, '')`，因此星标/标签/稍后看/回收站等更新不再抹掉正文 | pytest：归档后依次 star / tag / trash，正文短语始终可检索；真实库 PATCH 后仍命中「阮一峰的网络日志」 |
+| 短中文查询搜不到正文 | 短查询的 LIKE 回退加入 `library_items.body_text` | 真实库 `q=工具` 命中文章；pytest `test_short_query_matches_article_body` |
+| 专注模式仍保留返回与导出 | 专注时隐藏「返回收藏库」与整个导出行，只留「退出专注（Esc）」 | slownet-check 断言 header 不含返回/稍后看/星标/删除，且页面无导出链接 |
+| 仅链接条目提供必然失败的归档按钮 | `kind=link` 不再渲染归档按钮，改为说明「只保存了链接，仍可保留」 | slownet-check 断言「这篇文章目前只有链接」且无「归档正文」按钮 |
+
 ### 已知限制
 
 - 单用户、无鉴权；暴露到外网前必须加认证。
