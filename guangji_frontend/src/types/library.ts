@@ -1,0 +1,129 @@
+export type ItemKind = 'video' | 'article' | 'link'
+
+export type ArchiveStatus =
+  | 'none'
+  | 'queued'
+  | 'running'
+  | 'verifying'
+  | 'ready'
+  | 'failed'
+  | 'canceled'
+  | 'missing'
+
+export type JobStatus = 'none' | 'queued' | 'running' | 'ready' | 'failed' | 'canceled'
+
+export interface ContentCollection {
+  id: string
+  name: string
+}
+
+export interface ContentItem {
+  id: string
+  kind: ItemKind
+  title: string
+  author: string
+  canonical_url: string
+  excerpt: string
+  cover_asset_id: string | null
+  duration_seconds: number | null
+  reading_seconds: number | null
+  starred: boolean
+  later: boolean
+  source_status: string
+  archive_status: ArchiveStatus
+  transcript_status: JobStatus
+  note_status: JobStatus
+  trashed: boolean
+  trashed_at: string | null
+  revision: number
+  created_at: string
+  updated_at: string
+  platform: string
+  source_id: string | null
+  source_url: string
+  tags: string[]
+  collections: ContentCollection[]
+}
+
+export interface ContentProgress {
+  position_seconds: number | null
+  anchor: Record<string, unknown>
+  updated_at: string | null
+}
+
+export interface ContentItemDetail extends ContentItem {
+  progress: ContentProgress
+  personal_note: { content: string; updated_at: string | null }
+}
+
+export interface LibraryPage {
+  items: ContentItem[]
+  next_cursor: string | null
+}
+
+export interface LibraryCollection {
+  id: string
+  name: string
+  position: number
+  count: number
+  created_at?: string
+}
+
+export interface LibraryFacets {
+  total: number
+  starred: number
+  later: number
+  archived: number
+  trashed: number
+  platforms: { platform: string; count: number }[]
+  collections: { id: string; name: string; count: number }[]
+  tags: { name: string; count: number }[]
+}
+
+export interface LibraryFilters {
+  q?: string
+  kind?: ItemKind | ''
+  platform?: string
+  collection_id?: string
+  tag?: string
+  starred?: boolean
+  later?: boolean
+  trashed?: boolean
+  sort?: 'new' | 'old'
+  limit?: number
+  cursor?: string
+}
+
+export interface CreateItemInput {
+  url: string
+  title?: string
+  author?: string
+  collection_ids?: string[]
+  tags?: string[]
+}
+
+export interface CreateItemResult {
+  item: ContentItemDetail
+  created: boolean
+}
+
+export interface ArticleBlock {
+  id: string
+  type: 'heading' | 'paragraph' | 'quote' | 'list' | 'code' | 'image'
+  text: string
+  level?: number
+  ordered?: boolean
+  src?: string
+}
+
+export interface ArticleSnapshot {
+  item_id: string
+  title: string
+  author: string
+  site: string
+  source_url: string
+  archived_at: string
+  reading_seconds: number
+  text_chars: number
+  blocks: ArticleBlock[]
+}

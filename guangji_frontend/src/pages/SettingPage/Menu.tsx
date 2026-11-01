@@ -13,44 +13,44 @@ const Menu = () => {
       id: 'model',
       name: 'AI 模型设置',
       icon: <BotMessageSquare />,
-      path: '/settings/model',
+      path: '/settings/system/model',
     },
     {
       id: 'transcriber',
       name: '音频转写配置',
       icon: <Captions />,
-      path: '/settings/transcriber',
+      path: '/settings/system/transcriber',
     },
     {
       id: 'download',
       name: '下载配置',
       icon: <HardDriveDownload />,
-      path: '/settings/download',
+      path: '/settings/system/download',
     },
     // //其他配置
     // {
     //   id: 'prompt',
     //   name: '提示词设置',
     //   icon: <SquareChevronRight />,
-    //   path: '/settings/prompt',
+    //   path: '/settings/system/prompt',
     // },
     {
       id: 'monitor',
       name: '部署监控',
       icon: <Activity />,
-      path: '/settings/monitor',
+      path: '/settings/system/monitor',
     },
     {
       id: 'about',
       name: '关于',
       icon: <Info />,
-      path: '/settings/about',
+      path: '/settings/system/about',
     },
     // {
     //   id: 'other',
     //   name: '其他配置',
     //   icon: <Wrench />,
-    //   path: '/settings/other',
+    //   path: '/settings/system/other',
     // },
   ]
   return (

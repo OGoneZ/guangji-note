@@ -1,0 +1,105 @@
+import { Link } from 'react-router-dom'
+import { Star } from 'lucide-react'
+import type { ContentItem } from '@/types/library'
+import CoverArt from './CoverArt'
+import { ArchiveBadge, NoteBadge } from './StatusBadge'
+
+function formatDuration(item: ContentItem): string {
+  if (item.kind === 'video' && item.duration_seconds) {
+    const total = Math.floor(item.duration_seconds)
+    const h = Math.floor(total / 3600)
+    const m = Math.floor((total % 3600) / 60)
+    const s = total % 60
+    return h > 0
+      ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+      : `${m}:${String(s).padStart(2, '0')}`
+  }
+  if (item.reading_seconds) return `${Math.max(1, Math.round(item.reading_seconds / 60))} 分钟阅读`
+  return item.kind === 'video' ? '时长未知' : '阅读时长未知'
+}
+
+const PLATFORM_LABEL: Record<string, string> = {
+  bilibili: 'Bilibili',
+  youtube: 'YouTube',
+  douyin: '抖音',
+  kuaishou: '快手',
+  web: '网页',
+}
+
+interface ContentCardProps {
+  item: ContentItem
+  view: 'grid' | 'list'
+  onToggleStar: (item: ContentItem) => void
+}
+
+export default function ContentCard({ item, view, onToggleStar }: ContentCardProps) {
+  const isList = view === 'list'
+
+  return (
+    <article
+      className={`group relative min-w-0 overflow-hidden rounded-[var(--radius-card)] border border-line bg-paper transition-colors hover:border-line-strong ${
+        isList ? 'flex min-h-[150px]' : ''
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => onToggleStar(item)}
+        aria-pressed={item.starred}
+        aria-label={item.starred ? `取消星标：${item.title}` : `加入星标：${item.title}`}
+        className={`lib-focus absolute right-2.5 top-2.5 z-10 grid h-9 w-9 place-items-center rounded-md bg-white/85 ${
+          item.starred ? 'text-[#b28d43]' : 'text-muted hover:text-ink'
+        }`}
+      >
+        <Star className={`h-4 w-4 ${item.starred ? 'fill-[#e4c17e]' : ''}`} />
+      </button>
+
+      <Link to={`/items/${item.id}`} className="lib-focus block focus-visible:rounded-[var(--radius-card)]">
+        <div className={isList ? 'flex w-full' : ''}>
+          <div
+            className={`relative overflow-hidden bg-line ${
+              isList ? 'w-[180px] shrink-0' : 'lib-cover w-full'
+            }`}
+          >
+            <CoverArt seed={item.id} title={item.title} kind={item.kind} />
+            <span className="absolute left-2.5 top-2.5 rounded bg-white/90 px-1.5 py-0.5 text-[10px] text-ink-soft">
+              {PLATFORM_LABEL[item.platform] ?? item.platform ?? '链接'}
+            </span>
+            <span className="absolute bottom-2.5 right-2.5 rounded bg-black/55 px-1.5 py-0.5 text-[10px] tabular-nums text-white">
+              {formatDuration(item)}
+            </span>
+          </div>
+
+          <div className={`min-w-0 flex-1 px-4 pb-3 pt-4 ${isList ? 'pr-12' : ''}`}>
+            <h3 className="line-clamp-2 min-h-[44px] pr-8 text-[14px] font-semibold leading-relaxed text-ink">
+              {item.title}
+            </h3>
+            <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted">
+              <span className="truncate">{item.author || '未知作者'}</span>
+              {item.collections.length > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="truncate">{item.collections.map(c => c.name).join('、')}</span>
+                </>
+              )}
+            </div>
+
+            {item.tags.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {item.tags.slice(0, 4).map(tag => (
+                  <span key={tag} className="rounded bg-[#f1f4ee] px-1.5 py-0.5 text-[10px] text-[#6b7a6b]">
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-2.5">
+              <ArchiveBadge status={item.archive_status} />
+              <NoteBadge status={item.note_status} />
+            </div>
+          </div>
+        </div>
+      </Link>
+    </article>
+  )
+}

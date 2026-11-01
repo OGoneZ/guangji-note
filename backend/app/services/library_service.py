@@ -1,0 +1,599 @@
+"""Library reads and writes.
+
+Every function takes an explicit Session so callers control transaction scope
+(the router commits once per request; tests wrap a transaction).
+"""
+
+from __future__ import annotations
+
+import base64
+from datetime import datetime, timezone
+import json
+
+import re
+
+from sqlalchemy import false, func, select, text
+from sqlalchemy.orm import Session
+
+from app.db.models.library import (
+    Collection,
+    ItemCollection,
+    ItemProgress,
+    ItemSource,
+    ItemTag,
+    LibraryItem,
+    PersonalNote,
+    Tag,
+    utcnow,
+)
+from app.services.ingestion_service import ParsedLink, parse_link
+
+MAX_TAGS_PER_ITEM = 20
+MAX_TITLE = 500
+
+
+class LibraryError(Exception):
+    def __init__(self, code: str, message: str, status: int = 400):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.status = status
+
+
+def iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat().replace("+00:00", "Z")
+
+
+# --------------------------------------------------------------------------
+# lookups
+# --------------------------------------------------------------------------
+
+def _sources_by_item(db: Session, item_ids: list[str]) -> dict[str, ItemSource]:
+    if not item_ids:
+        return {}
+    rows = db.execute(
+        select(ItemSource).where(ItemSource.item_id.in_(item_ids)).order_by(ItemSource.is_primary.desc())
+    ).scalars()
+    result: dict[str, ItemSource] = {}
+    for row in rows:
+        result.setdefault(row.item_id, row)
+    return result
+
+
+def _tags_by_item(db: Session, item_ids: list[str]) -> dict[str, list[str]]:
+    if not item_ids:
+        return {}
+    rows = db.execute(
+        select(ItemTag.item_id, Tag.name)
+        .join(Tag, Tag.id == ItemTag.tag_id)
+        .where(ItemTag.item_id.in_(item_ids))
+        .order_by(Tag.name)
+    ).all()
+    result: dict[str, list[str]] = {}
+    for item_id, name in rows:
+        result.setdefault(item_id, []).append(name)
+    return result
+
+
+def _collections_by_item(db: Session, item_ids: list[str]) -> dict[str, list[dict]]:
+    if not item_ids:
+        return {}
+    rows = db.execute(
+        select(ItemCollection.item_id, Collection.id, Collection.name)
+        .join(Collection, Collection.id == ItemCollection.collection_id)
+        .where(ItemCollection.item_id.in_(item_ids))
+        .order_by(Collection.position, Collection.name)
+    ).all()
+    result: dict[str, list[dict]] = {}
+    for item_id, collection_id, name in rows:
+        result.setdefault(item_id, []).append({"id": collection_id, "name": name})
+    return result
+
+
+def item_dto(
+    item: LibraryItem,
+    source: ItemSource | None = None,
+    tags: list[str] | None = None,
+    collections: list[dict] | None = None,
+) -> dict:
+    return {
+        "id": item.id,
+        "kind": item.kind,
+        "title": item.title,
+        "author": item.author,
+        "canonical_url": item.canonical_url,
+        "excerpt": item.excerpt,
+        "cover_asset_id": item.cover_asset_id,
+        "duration_seconds": item.duration_seconds,
+        "reading_seconds": item.reading_seconds,
+        "starred": bool(item.starred),
+        "later": bool(item.later),
+        "source_status": item.source_status,
+        "archive_status": item.archive_status,
+        "transcript_status": item.transcript_status,
+        "note_status": item.note_status,
+        "trashed": item.trashed_at is not None,
+        "trashed_at": iso(item.trashed_at),
+        "revision": item.revision,
+        "created_at": iso(item.created_at),
+        "updated_at": iso(item.updated_at),
+        "platform": (source.platform if source else ""),
+        "source_id": (source.source_id if source else None),
+        "source_url": (source.source_url if source else item.canonical_url),
+        "tags": tags or [],
+        "collections": collections or [],
+    }
+
+
+def dto_many(db: Session, items: list[LibraryItem]) -> list[dict]:
+    ids = [item.id for item in items]
+    sources = _sources_by_item(db, ids)
+    tags = _tags_by_item(db, ids)
+    collections = _collections_by_item(db, ids)
+    return [
+        item_dto(item, sources.get(item.id), tags.get(item.id), collections.get(item.id))
+        for item in items
+    ]
+
+
+def get_item(db: Session, item_id: str) -> LibraryItem:
+    item = db.get(LibraryItem, item_id)
+    if item is None:
+        raise LibraryError("item_not_found", "收藏不存在", 404)
+    return item
+
+
+def get_item_detail(db: Session, item_id: str) -> dict:
+    item = get_item(db, item_id)
+    data = dto_many(db, [item])[0]
+    progress = db.get(ItemProgress, item_id)
+    note = db.get(PersonalNote, item_id)
+    data["progress"] = {
+        "position_seconds": progress.position_seconds if progress else None,
+        "anchor": json.loads(progress.anchor) if progress else {},
+        "updated_at": iso(progress.updated_at) if progress else None,
+    }
+    data["personal_note"] = {
+        "content": note.content if note else "",
+        "updated_at": iso(note.updated_at) if note else None,
+    }
+    return data
+
+
+# --------------------------------------------------------------------------
+# create
+# --------------------------------------------------------------------------
+
+def _get_or_create_tags(db: Session, item_id: str, names: list[str]) -> None:
+    seen: list[str] = []
+    for raw in names:
+        name = (raw or "").strip()[:60]
+        if name and name not in seen:
+            seen.append(name)
+    for name in seen[:MAX_TAGS_PER_ITEM]:
+        tag = db.execute(select(Tag).where(Tag.name == name)).scalar_one_or_none()
+        if tag is None:
+            tag = Tag(name=name)
+            db.add(tag)
+            db.flush()
+        exists = db.get(ItemTag, {"item_id": item_id, "tag_id": tag.id})
+        if exists is None:
+            db.add(ItemTag(item_id=item_id, tag_id=tag.id))
+
+
+def _set_collections(db: Session, item_id: str, collection_ids: list[str]) -> None:
+    db.execute(
+        ItemCollection.__table__.delete().where(ItemCollection.item_id == item_id)
+    )
+    for collection_id in dict.fromkeys(collection_ids):
+        if db.get(Collection, collection_id) is None:
+            raise LibraryError("collection_not_found", "收藏夹不存在", 404)
+        db.add(ItemCollection(item_id=item_id, collection_id=collection_id))
+
+
+def _find_existing(db: Session, parsed: ParsedLink) -> LibraryItem | None:
+    if parsed.source_id:
+        row = db.execute(
+            select(ItemSource).where(
+                ItemSource.platform == parsed.platform,
+                ItemSource.source_id == parsed.source_id,
+            )
+        ).scalar_one_or_none()
+        if row is not None:
+            return db.get(LibraryItem, row.item_id)
+    if parsed.canonical_url:
+        return db.execute(
+            select(LibraryItem).where(LibraryItem.canonical_url == parsed.canonical_url)
+        ).scalars().first()
+    return None
+
+
+def create_item(
+    db: Session,
+    *,
+    url: str,
+    title: str = "",
+    author: str = "",
+    collection_ids: list[str] | None = None,
+    tags: list[str] | None = None,
+) -> tuple[dict, bool]:
+    """Returns (item, created). Duplicate links resolve to the existing item."""
+    parsed = parse_link(url)
+
+    existing = _find_existing(db, parsed)
+    if existing is not None:
+        if existing.trashed_at is not None:
+            existing.trashed_at = None
+            existing.revision += 1
+            existing.updated_at = utcnow()
+        return get_item_detail(db, existing.id), False
+
+    item = LibraryItem(
+        kind=parsed.kind,
+        title=(title or "").strip()[:MAX_TITLE] or parsed.canonical_url or parsed.original_url,
+        author=(author or "").strip()[:200],
+        canonical_url=parsed.canonical_url,
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    db.add(item)
+    db.flush()
+
+    db.add(
+        ItemSource(
+            item_id=item.id,
+            platform=parsed.platform,
+            source_id=parsed.source_id,
+            source_url=parsed.original_url,
+            is_primary=True,
+        )
+    )
+    if collection_ids:
+        _set_collections(db, item.id, collection_ids)
+    if tags:
+        _get_or_create_tags(db, item.id, tags)
+
+    # Sessions here use autoflush=False; flush so the DTO query sees the new
+    # sources, tags and collection links.
+    db.flush()
+    return get_item_detail(db, item.id), True
+
+
+# --------------------------------------------------------------------------
+# update
+# --------------------------------------------------------------------------
+
+def update_item(db: Session, item_id: str, patch: dict, *, expected_revision: int | None = None) -> dict:
+    item = get_item(db, item_id)
+    if expected_revision is not None and expected_revision != item.revision:
+        raise LibraryError("revision_conflict", "内容已在别处更新，请刷新后重试", 409)
+
+    editable = {"title", "author", "starred", "later", "trashed"}
+    unknown = set(patch) - editable - {"tags", "collection_ids"}
+    if unknown:
+        raise LibraryError("field_not_editable", f"不支持修改字段：{', '.join(sorted(unknown))}", 400)
+
+    if "title" in patch:
+        title = (patch["title"] or "").strip()
+        if not title:
+            raise LibraryError("title_empty", "标题不能为空")
+        item.title = title[:MAX_TITLE]
+    if "author" in patch:
+        item.author = (patch["author"] or "").strip()[:200]
+    if "starred" in patch:
+        item.starred = bool(patch["starred"])
+    if "later" in patch:
+        item.later = bool(patch["later"])
+    if "trashed" in patch:
+        item.trashed_at = utcnow() if patch["trashed"] else None
+
+    if "tags" in patch:
+        db.execute(ItemTag.__table__.delete().where(ItemTag.item_id == item.id))
+        _get_or_create_tags(db, item.id, list(patch["tags"] or []))
+    if "collection_ids" in patch:
+        _set_collections(db, item.id, list(patch["collection_ids"] or []))
+
+    item.revision += 1
+    item.updated_at = utcnow()
+    db.flush()
+    return get_item_detail(db, item.id)
+
+
+def save_progress(
+    db: Session,
+    item_id: str,
+    *,
+    position_seconds: float | None = None,
+    anchor: dict | None = None,
+) -> dict:
+    item = get_item(db, item_id)
+    record = db.get(ItemProgress, item_id)
+    if record is None:
+        record = ItemProgress(item_id=item_id)
+        db.add(record)
+    if position_seconds is not None:
+        value = max(0.0, float(position_seconds))
+        if item.duration_seconds:
+            value = min(value, float(item.duration_seconds))
+        record.position_seconds = value
+    if anchor is not None:
+        record.anchor = json.dumps(anchor, ensure_ascii=False)[:4000]
+    record.updated_at = utcnow()
+    db.flush()
+    return {"item_id": item_id, "position_seconds": record.position_seconds,
+            "anchor": json.loads(record.anchor), "updated_at": iso(record.updated_at)}
+
+
+def save_personal_note(db: Session, item_id: str, content: str) -> dict:
+    get_item(db, item_id)
+    record = db.get(PersonalNote, item_id)
+    if record is None:
+        record = PersonalNote(item_id=item_id)
+        db.add(record)
+    record.content = content or ""
+    record.updated_at = utcnow()
+    db.flush()
+    return {"item_id": item_id, "content": record.content, "updated_at": iso(record.updated_at)}
+
+
+# --------------------------------------------------------------------------
+# list
+# --------------------------------------------------------------------------
+
+def _encode_cursor(item: LibraryItem) -> str:
+    payload = json.dumps({"c": iso(item.created_at), "i": item.id})
+    return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
+
+
+def _decode_cursor(cursor: str) -> tuple[datetime, str]:
+    padded = cursor + "=" * (-len(cursor) % 4)
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode()).decode())
+        created = datetime.fromisoformat(str(payload["c"]).replace("Z", "+00:00")).replace(tzinfo=None)
+        return created, str(payload["i"])
+    except (ValueError, KeyError, TypeError):
+        raise LibraryError("invalid_cursor", "分页参数无效")
+
+
+def _fts_available(db: Session) -> bool:
+    if getattr(_fts_available, "_cached", None) is None:
+        try:
+            db.execute(text("SELECT 1 FROM library_search LIMIT 1"))
+            _fts_available._cached = True
+        except Exception:  # noqa: BLE001 - missing table means no index
+            _fts_available._cached = False
+    return _fts_available._cached
+
+
+def search_ids(db: Session, query: str) -> set[str] | None:
+    """Full-text ids when FTS5 exists, else None so callers fall back to LIKE."""
+    query = (query or "").strip()
+    # The trigram tokenizer needs at least three characters; shorter queries
+    # fall back to LIKE so single-character search still works.
+    if len(query) < 3 or not _fts_available(db):
+        return None
+    # Quote each token so user input cannot inject FTS syntax.
+    tokens = [token for token in re.split(r"\s+", query) if token][:8]
+    match = " AND ".join('"' + token.replace('"', '""') + '"' for token in tokens)
+    try:
+        rows = db.execute(
+            text("SELECT item_id FROM library_search WHERE library_search MATCH :q LIMIT 500"),
+            {"q": match},
+        ).all()
+    except Exception:  # noqa: BLE001 - malformed query should not 500
+        return None
+    return {row[0] for row in rows}
+
+
+def list_items(
+    db: Session,
+    *,
+    q: str = "",
+    kind: str = "",
+    platform: str = "",
+    collection_id: str = "",
+    tag: str = "",
+    archive_status: str = "",
+    note_status: str = "",
+    starred: bool | None = None,
+    later: bool | None = None,
+    trashed: bool = False,
+    sort: str = "new",
+    cursor: str = "",
+    limit: int = 30,
+) -> dict:
+    limit = max(1, min(int(limit or 30), 100))
+    stmt = select(LibraryItem)
+
+    if trashed:
+        stmt = stmt.where(LibraryItem.trashed_at.is_not(None))
+    else:
+        stmt = stmt.where(LibraryItem.trashed_at.is_(None))
+
+    if kind:
+        stmt = stmt.where(LibraryItem.kind == kind)
+    if archive_status:
+        stmt = stmt.where(LibraryItem.archive_status == archive_status)
+    if note_status:
+        stmt = stmt.where(LibraryItem.note_status == note_status)
+    if starred is not None:
+        stmt = stmt.where(LibraryItem.starred.is_(starred))
+    if later is not None:
+        stmt = stmt.where(LibraryItem.later.is_(later))
+    if platform:
+        stmt = stmt.where(
+            LibraryItem.id.in_(select(ItemSource.item_id).where(ItemSource.platform == platform))
+        )
+    if collection_id:
+        stmt = stmt.where(
+            LibraryItem.id.in_(
+                select(ItemCollection.item_id).where(ItemCollection.collection_id == collection_id)
+            )
+        )
+    if tag:
+        stmt = stmt.where(
+            LibraryItem.id.in_(
+                select(ItemTag.item_id).join(Tag, Tag.id == ItemTag.tag_id).where(Tag.name == tag)
+            )
+        )
+    if q.strip():
+        needle = f"%{q.strip()[:200]}%"
+        ids = search_ids(db, q)
+        if ids is not None:
+            # Indexed search covers title, author, transcript and notes.
+            stmt = stmt.where(LibraryItem.id.in_(ids) if ids else false())
+        else:
+            stmt = stmt.where(
+                LibraryItem.title.ilike(needle)
+                | LibraryItem.author.ilike(needle)
+                | LibraryItem.excerpt.ilike(needle)
+                | LibraryItem.id.in_(
+                    select(ItemTag.item_id).join(Tag, Tag.id == ItemTag.tag_id).where(Tag.name.ilike(needle))
+                )
+            )
+
+    # Keyset pagination is stable because (created_at, id) is unique per row.
+    descending = sort != "old"
+    if descending:
+        stmt = stmt.order_by(LibraryItem.created_at.desc(), LibraryItem.id.desc())
+    else:
+        stmt = stmt.order_by(LibraryItem.created_at.asc(), LibraryItem.id.asc())
+
+    if cursor:
+        created, last_id = _decode_cursor(cursor)
+        if descending:
+            stmt = stmt.where(
+                (LibraryItem.created_at < created)
+                | ((LibraryItem.created_at == created) & (LibraryItem.id < last_id))
+            )
+        else:
+            stmt = stmt.where(
+                (LibraryItem.created_at > created)
+                | ((LibraryItem.created_at == created) & (LibraryItem.id > last_id))
+            )
+
+    rows = list(db.execute(stmt.limit(limit + 1)).scalars())
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+
+    return {
+        "items": dto_many(db, rows),
+        "next_cursor": _encode_cursor(rows[-1]) if has_more and rows else None,
+    }
+
+
+def facets(db: Session) -> dict:
+    def count(*conditions, trashed=False) -> int:
+        stmt = select(func.count(LibraryItem.id))
+        stmt = stmt.where(
+            LibraryItem.trashed_at.is_not(None) if trashed else LibraryItem.trashed_at.is_(None)
+        )
+        for condition in conditions:
+            stmt = stmt.where(condition)
+        return int(db.execute(stmt).scalar_one())
+
+    platforms = db.execute(
+        select(ItemSource.platform, func.count(func.distinct(ItemSource.item_id)))
+        .join(LibraryItem, LibraryItem.id == ItemSource.item_id)
+        .where(LibraryItem.trashed_at.is_(None))
+        .group_by(ItemSource.platform)
+        .order_by(func.count(func.distinct(ItemSource.item_id)).desc())
+    ).all()
+
+    collection_rows = db.execute(
+        select(Collection.id, Collection.name, func.count(ItemCollection.item_id))
+        .outerjoin(ItemCollection, ItemCollection.collection_id == Collection.id)
+        .outerjoin(
+            LibraryItem,
+            (LibraryItem.id == ItemCollection.item_id) & (LibraryItem.trashed_at.is_(None)),
+        )
+        .group_by(Collection.id, Collection.name, Collection.position)
+        .order_by(Collection.position, Collection.name)
+    ).all()
+
+    tag_rows = db.execute(
+        select(Tag.name, func.count(ItemTag.item_id))
+        .join(ItemTag, ItemTag.tag_id == Tag.id)
+        .join(LibraryItem, LibraryItem.id == ItemTag.item_id)
+        .where(LibraryItem.trashed_at.is_(None))
+        .group_by(Tag.name)
+        .order_by(func.count(ItemTag.item_id).desc(), Tag.name)
+        .limit(60)
+    ).all()
+
+    return {
+        "total": count(),
+        "starred": count(LibraryItem.starred.is_(True)),
+        "later": count(LibraryItem.later.is_(True)),
+        "archived": count(LibraryItem.archive_status == "ready"),
+        "trashed": count(trashed=True),
+        "platforms": [{"platform": p, "count": int(c)} for p, c in platforms],
+        "collections": [
+            {"id": cid, "name": name, "count": int(c or 0)} for cid, name, c in collection_rows
+        ],
+        "tags": [{"name": name, "count": int(c)} for name, c in tag_rows],
+    }
+
+
+# --------------------------------------------------------------------------
+# collections
+# --------------------------------------------------------------------------
+
+def list_collections(db: Session) -> list[dict]:
+    rows = db.execute(select(Collection).order_by(Collection.position, Collection.name)).scalars()
+    counts = dict(
+        db.execute(
+            select(ItemCollection.collection_id, func.count(ItemCollection.item_id))
+            .group_by(ItemCollection.collection_id)
+        ).all()
+    )
+    return [
+        {"id": row.id, "name": row.name, "position": row.position,
+         "count": int(counts.get(row.id, 0)), "created_at": iso(row.created_at)}
+        for row in rows
+    ]
+
+
+def create_collection(db: Session, name: str) -> dict:
+    name = (name or "").strip()[:80]
+    if not name:
+        raise LibraryError("collection_name_empty", "请输入收藏夹名称")
+    if db.execute(select(Collection).where(Collection.name == name)).scalar_one_or_none():
+        raise LibraryError("collection_exists", "已经有同名收藏夹", 409)
+    position = int(db.execute(select(func.coalesce(func.max(Collection.position), 0))).scalar_one()) + 1
+    row = Collection(name=name, position=position)
+    db.add(row)
+    db.flush()
+    return {"id": row.id, "name": row.name, "position": row.position, "count": 0,
+            "created_at": iso(row.created_at)}
+
+
+def rename_collection(db: Session, collection_id: str, name: str) -> dict:
+    row = db.get(Collection, collection_id)
+    if row is None:
+        raise LibraryError("collection_not_found", "收藏夹不存在", 404)
+    name = (name or "").strip()[:80]
+    if not name:
+        raise LibraryError("collection_name_empty", "请输入收藏夹名称")
+    clash = db.execute(
+        select(Collection).where(Collection.name == name, Collection.id != collection_id)
+    ).scalar_one_or_none()
+    if clash is not None:
+        raise LibraryError("collection_exists", "已经有同名收藏夹", 409)
+    row.name = name
+    db.flush()
+    return {"id": row.id, "name": row.name, "position": row.position}
+
+
+def delete_collection(db: Session, collection_id: str) -> None:
+    row = db.get(Collection, collection_id)
+    if row is None:
+        raise LibraryError("collection_not_found", "收藏夹不存在", 404)
+    # Deleting a folder never deletes content; it only detaches the grouping.
+    db.execute(ItemCollection.__table__.delete().where(ItemCollection.collection_id == collection_id))
+    db.delete(row)
+    db.flush()

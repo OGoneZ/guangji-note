@@ -1,0 +1,586 @@
+"""Durable job queue for archiving.
+
+State lives in SQLite, not in memory: a restarted process picks up where it
+left off, an expired lease is reclaimed instead of hanging forever, and a
+cancelled or failed job never drags the item's other states with it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+import json
+import os
+import socket
+import traceback
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.engine import SessionLocal
+from app.db.models.library import Asset, ItemSource, Job, LibraryItem, utcnow
+from app.services import archive_service, article_service, note_service, storage, transcript_service
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+LEASE_SECONDS = int(os.getenv("LIBRARY_JOB_LEASE_SECONDS", "900"))
+POLL_SECONDS = float(os.getenv("LIBRARY_JOB_POLL_SECONDS", "1.5"))
+OWNER = f"{socket.gethostname()}:{os.getpid()}"
+
+ACTIVE_STATUSES = ("queued", "running")
+
+STATUS_FIELDS = {
+    "archive": "archive_status",
+    "transcript": "transcript_status",
+    "note": "note_status",
+}
+
+
+def _set_status(item: LibraryItem, kind: str, value: str) -> None:
+    field = STATUS_FIELDS.get(kind, "archive_status")
+    setattr(item, field, value)
+
+
+def _get_status(item: LibraryItem, kind: str) -> str:
+    return getattr(item, STATUS_FIELDS.get(kind, "archive_status"), "none")
+
+
+def _iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def job_dto(job: Job) -> dict:
+    return {
+        "id": job.id,
+        "item_id": job.item_id,
+        "kind": job.kind,
+        "status": job.status,
+        "stage": job.stage,
+        "attempts": job.attempts,
+        "max_attempts": job.max_attempts,
+        "error_code": job.error_code,
+        "error_message": job.error_message,
+        "cancel_requested": bool(job.cancel_requested),
+        "created_at": _iso(job.created_at),
+        "started_at": _iso(job.started_at),
+        "finished_at": _iso(job.finished_at),
+    }
+
+
+# --------------------------------------------------------------------------
+# queue API (called from request handlers)
+# --------------------------------------------------------------------------
+
+def active_job(db: Session, item_id: str, kind: str) -> Job | None:
+    return db.execute(
+        select(Job)
+        .where(Job.item_id == item_id, Job.kind == kind, Job.status.in_(ACTIVE_STATUSES))
+        .order_by(Job.created_at.desc())
+    ).scalars().first()
+
+
+def enqueue_archive(db: Session, item_id: str) -> tuple[Job, bool]:
+    """Idempotent: an item already queued or running reuses the same job."""
+    item = db.get(LibraryItem, item_id)
+    if item is None:
+        raise ValueError("item_not_found")
+
+    existing = active_job(db, item_id, "archive")
+    if existing is not None:
+        return existing, False
+
+    job = Job(item_id=item_id, kind="archive", status="queued", stage="queued")
+    db.add(job)
+    item.archive_status = "queued"
+    item.updated_at = utcnow()
+    db.flush()
+    return job, True
+
+
+def enqueue_transcript(db: Session, item_id: str) -> tuple[Job, bool]:
+    item = db.get(LibraryItem, item_id)
+    if item is None:
+        raise ValueError("item_not_found")
+    existing = active_job(db, item_id, "transcript")
+    if existing is not None:
+        return existing, False
+    job = Job(item_id=item_id, kind="transcript", status="queued", stage="queued")
+    db.add(job)
+    item.transcript_status = "queued"
+    item.updated_at = utcnow()
+    db.flush()
+    return job, True
+
+
+def enqueue_note(db: Session, item_id: str, payload: dict) -> tuple[Job, bool]:
+    item = db.get(LibraryItem, item_id)
+    if item is None:
+        raise ValueError("item_not_found")
+    existing = active_job(db, item_id, "note")
+    if existing is not None:
+        return existing, False
+    job = Job(item_id=item_id, kind="note", status="queued", stage="queued",
+              payload=json.dumps(payload, ensure_ascii=False))
+    db.add(job)
+    item.note_status = "queued"
+    item.updated_at = utcnow()
+    db.flush()
+    return job, True
+
+
+def request_cancel(db: Session, job_id: str) -> Job:
+    job = db.get(Job, job_id)
+    if job is None:
+        raise ValueError("job_not_found")
+    if job.status not in ACTIVE_STATUSES:
+        raise ValueError("job_not_active")
+    job.cancel_requested = True
+    db.flush()
+    return job
+
+
+def retry_job(db: Session, job_id: str) -> Job:
+    job = db.get(Job, job_id)
+    if job is None:
+        raise ValueError("job_not_found")
+    if job.status not in ("failed", "canceled"):
+        raise ValueError("job_not_retryable")
+    if job.attempts >= job.max_attempts:
+        raise ValueError("attempts_exhausted")
+    job.status = "queued"
+    job.stage = "queued"
+    job.error_code = ""
+    job.error_message = ""
+    job.cancel_requested = False
+    job.lease_owner = None
+    job.lease_expires_at = None
+    job.finished_at = None
+    item = db.get(LibraryItem, job.item_id)
+    if item is not None:
+        _set_status(item, job.kind, "queued")
+        item.updated_at = utcnow()
+    db.flush()
+    return job
+
+
+def list_jobs(db: Session, item_id: str = "", limit: int = 50) -> list[Job]:
+    stmt = select(Job).order_by(Job.created_at.desc()).limit(min(max(limit, 1), 200))
+    if item_id:
+        stmt = stmt.where(Job.item_id == item_id)
+    return list(db.execute(stmt).scalars())
+
+
+# --------------------------------------------------------------------------
+# worker
+# --------------------------------------------------------------------------
+
+def _claim(db: Session) -> Job | None:
+    now = utcnow()
+
+    # Reclaim a lease whose owner died. The item stays in "running" until the
+    # new attempt writes its own outcome, so the UI never flickers to "none".
+    stale = db.execute(
+        select(Job).where(
+            Job.status == "running",
+            Job.lease_expires_at.is_not(None),
+            Job.lease_expires_at < now,
+        )
+    ).scalars().first()
+    if stale is not None:
+        stale.status = "queued"
+        stale.stage = "retrying"
+        stale.lease_owner = None
+        stale.lease_expires_at = None
+        db.flush()
+
+    job = db.execute(
+        select(Job)
+        .where(Job.status == "queued", Job.cancel_requested.is_(False))
+        .order_by(Job.created_at.asc())
+    ).scalars().first()
+    if job is None:
+        return None
+
+    job.status = "running"
+    job.stage = "downloading"
+    job.attempts += 1
+    job.started_at = job.started_at or now
+    job.lease_owner = OWNER
+    job.lease_expires_at = now + timedelta(seconds=LEASE_SECONDS)
+    item = db.get(LibraryItem, job.item_id)
+    if item is not None:
+        _set_status(item, job.kind, "running")
+        item.updated_at = now
+    db.flush()
+    return job
+
+
+def _set_stage(job_id: str, stage: str, status: str | None = None) -> None:
+    """Update the job stage and, if asked, this job kind's item status column."""
+    with SessionLocal() as db:
+        job = db.get(Job, job_id)
+        if job is None:
+            return
+        job.stage = stage
+        job.lease_expires_at = utcnow() + timedelta(seconds=LEASE_SECONDS)
+        if status:
+            item = db.get(LibraryItem, job.item_id)
+            if item is not None:
+                _set_status(item, job.kind, status)
+                item.updated_at = utcnow()
+        db.commit()
+
+
+def _cancelled(job_id: str) -> bool:
+    with SessionLocal() as db:
+        job = db.get(Job, job_id)
+        return bool(job and job.cancel_requested)
+
+
+def execute_archive(job_id: str) -> None:
+    """Blocking worker body; safe to run in a thread."""
+    with SessionLocal() as db:
+        job = db.get(Job, job_id)
+        if job is None:
+            return
+        item = db.get(LibraryItem, job.item_id)
+        if item is None:
+            job.status = "failed"
+            job.error_code = "item_missing"
+            job.error_message = "收藏已被删除"
+            job.finished_at = utcnow()
+            db.commit()
+            return
+        source = db.execute(
+            select(ItemSource).where(ItemSource.item_id == item.id).order_by(ItemSource.is_primary.desc())
+        ).scalars().first()
+        platform = source.platform if source else ""
+        url = (source.source_url if source else item.canonical_url) or item.canonical_url
+        title = item.title
+        expected_duration = item.duration_seconds
+        item_id = item.id
+        kind = item.kind
+        cancel = bool(job.cancel_requested)
+
+    if cancel:
+        _finish(job_id, "canceled", stage="canceled")
+        return
+
+    scratch = storage.work_dir(job_id)
+    try:
+        if kind == "article":
+            _archive_article(job_id, item_id, url, platform, title)
+            return
+        if kind == "link":
+            raise archive_service.ArchiveError(
+                "source_unsupported", "这条收藏只保存了链接，没有可归档的正文", retryable=False
+            )
+
+        archive_service.ensure_archivable(platform)
+
+        # Restart-safety: an already published archive is verified, not re-fetched.
+        reused = archive_service.existing_archive(item_id, expected_duration)
+        if reused is not None:
+            _publish_records(job_id, item_id, reused, platform, url, title)
+            return
+
+        _set_stage(job_id, "downloading", "running")
+        downloaded = archive_service.download_media(platform, url, scratch)
+        if _cancelled(job_id):
+            _finish(job_id, "canceled", stage="canceled")
+            return
+
+        _set_stage(job_id, "verifying", "verifying")
+        media = archive_service.validate_media(downloaded, expected_duration)
+
+        published = archive_service.publish(
+            item_id,
+            downloaded,
+            media=media,
+            source={"platform": platform, "source_url": url, "title": title},
+        )
+        _publish_records(job_id, item_id, published, platform, url, title)
+    except (archive_service.ArchiveError, article_service.ArticleError) as exc:
+        logger.warning(f"archive job {job_id} failed: {exc.code} {exc.message}")
+        _finish(job_id, "failed", stage="failed", code=exc.code, message=exc.message,
+                archive_status="failed")
+    except Exception as exc:  # noqa: BLE001 - a worker must never die silently
+        logger.error(f"archive job {job_id} crashed: {exc}\n{traceback.format_exc()}")
+        _finish(job_id, "failed", stage="failed", code="internal_error",
+                message="归档过程出现未预期错误", archive_status="failed")
+    finally:
+        storage.remove_work_dir(job_id)
+
+
+def _archive_article(job_id: str, item_id: str, url: str, platform: str, title: str) -> None:
+    """Fetch → extract → localise images → publish a structured snapshot."""
+    _set_stage(job_id, "fetching", "running")
+    final_url, html = article_service.fetch_html(url)
+    if _cancelled(job_id):
+        _finish(job_id, "canceled", stage="canceled")
+        return
+
+    _set_stage(job_id, "extracting", "running")
+    extracted = article_service.extract(html, final_url)
+
+    _set_stage(job_id, "verifying", "verifying")
+    published = article_service.publish_article(
+        item_id,
+        extracted,
+        {"platform": platform or "web", "source_url": url},
+    )
+
+    with SessionLocal() as db:
+        job = db.get(Job, job_id)
+        item = db.get(LibraryItem, item_id)
+        if job is None or item is None:
+            return
+        article = published["article"]
+        item.title = item.title or article["title"]
+        item.author = item.author or article["author"]
+        item.reading_seconds = article["reading_seconds"]
+        item.archive_status = "ready"
+        item.source_status = "accessible"
+        item.updated_at = utcnow()
+        _upsert_asset(db, item_id, "article", published["path"], {"blocks": len(article["blocks"])})
+        job.status = "ready"
+        job.stage = "ready"
+        job.error_code = ""
+        job.finished_at = utcnow()
+        job.lease_owner = None
+        job.lease_expires_at = None
+        db.commit()
+    logger.info(f"article job {job_id} → ready ({title[:40]})")
+
+
+def _publish_records(job_id: str, item_id: str, published: dict, platform: str, url: str, title: str) -> None:
+    with SessionLocal() as db:
+        job = db.get(Job, job_id)
+        item = db.get(LibraryItem, item_id)
+        if job is None or item is None:
+            return
+
+        media = published["media"]
+        _upsert_asset(db, item_id, "video", published["video"], media)
+        if published.get("poster"):
+            asset = _upsert_asset(db, item_id, "poster", published["poster"], {})
+            item.cover_asset_id = asset.id
+
+        item.duration_seconds = media.get("duration") or item.duration_seconds
+        item.archive_status = "ready"
+        item.source_status = "accessible"
+        item.updated_at = utcnow()
+
+        job.status = "ready"
+        job.stage = "ready"
+        job.error_code = ""
+        job.error_message = ""
+        job.finished_at = utcnow()
+        job.lease_owner = None
+        job.lease_expires_at = None
+        db.commit()
+    logger.info(f"archive job {job_id} → ready ({title[:40]}, {platform}, {url[:60]})")
+
+
+def _upsert_asset(db: Session, item_id: str, kind: str, path, media: dict) -> Asset:
+    rel_path = storage.relative_to_archive(path)
+    asset = db.execute(
+        select(Asset).where(Asset.item_id == item_id, Asset.kind == kind)
+    ).scalars().first()
+    if asset is None:
+        asset = Asset(item_id=item_id, kind=kind, rel_path=rel_path)
+        db.add(asset)
+    asset.rel_path = rel_path
+    asset.bytes = path.stat().st_size
+    asset.sha256 = archive_service.sha256_of(path)
+    asset.media_info = json.dumps(media, ensure_ascii=False)
+    asset.status = "ready"
+    db.flush()
+    return asset
+
+
+def _finish(
+    job_id: str,
+    status: str,
+    *,
+    stage: str,
+    code: str = "",
+    message: str = "",
+    archive_status: str | None = None,
+) -> None:
+    with SessionLocal() as db:
+        job = db.get(Job, job_id)
+        if job is None:
+            return
+        job.status = status
+        job.stage = stage
+        job.error_code = code
+        job.error_message = message
+        job.finished_at = utcnow()
+        job.lease_owner = None
+        job.lease_expires_at = None
+        item = db.get(LibraryItem, job.item_id)
+        if item is not None:
+            target = archive_status
+            current = _get_status(item, job.kind)
+            if target is None and status == "canceled" and current != "ready":
+                target = "canceled"
+            if target:
+                _set_status(item, job.kind, target)
+                item.updated_at = utcnow()
+        db.commit()
+
+
+def execute_job(job_id: str) -> None:
+    """Route a claimed job to the handler for its kind."""
+    with SessionLocal() as db:
+        job = db.get(Job, job_id)
+        if job is None:
+            return
+        kind = job.kind
+    if kind == "transcript":
+        _execute_transcript(job_id)
+    elif kind == "note":
+        _execute_note(job_id)
+    else:
+        execute_archive(job_id)
+
+
+def _execute_transcript(job_id: str) -> None:
+    with SessionLocal() as db:
+        job = db.get(Job, job_id)
+        if job is None:
+            return
+        item = db.get(LibraryItem, job.item_id)
+        if item is None:
+            _finish(job_id, "failed", stage="failed", code="item_missing",
+                    message="收藏已被删除")
+            return
+        source = db.execute(
+            select(ItemSource).where(ItemSource.item_id == item.id).order_by(ItemSource.is_primary.desc())
+        ).scalars().first()
+        platform = source.platform if source else ""
+        url = (source.source_url if source else item.canonical_url) or item.canonical_url
+        item_id = item.id
+        cancel = bool(job.cancel_requested)
+
+    if cancel:
+        _finish(job_id, "canceled", stage="canceled")
+        return
+
+    try:
+        _set_stage(job_id, "transcribing", "running")
+        payload = transcript_service.transcribe(item, platform, url)
+        with SessionLocal() as db:
+            transcript_service.persist(db, item_id, payload)
+            job = db.get(Job, job_id)
+            item = db.get(LibraryItem, item_id)
+            if job is None or item is None:
+                return
+            item.transcript_status = "ready"
+            item.updated_at = utcnow()
+            job.status = "ready"
+            job.stage = "ready"
+            job.error_code = ""
+            job.error_message = ""
+            job.finished_at = utcnow()
+            job.lease_owner = None
+            job.lease_expires_at = None
+            db.commit()
+        logger.info(f"transcript job {job_id} → ready ({payload.get('source')}, {len(payload.get('segments') or [])} 段)")
+    except transcript_service.TranscriptError as exc:
+        logger.warning(f"transcript job {job_id} failed: {exc.code} {exc.message}")
+        _finish(job_id, "failed", stage="failed", code=exc.code, message=exc.message,
+                archive_status="failed")
+    except Exception as exc:  # noqa: BLE001
+        logger.error(f"transcript job {job_id} crashed: {exc}\n{traceback.format_exc()}")
+        _finish(job_id, "failed", stage="failed", code="internal_error",
+                message="转写过程出现未预期错误", archive_status="failed")
+
+
+def _execute_note(job_id: str) -> None:
+    with SessionLocal() as db:
+        job = db.get(Job, job_id)
+        if job is None:
+            return
+        item_id = job.item_id
+        payload = json.loads(job.payload or "{}")
+        cancel = bool(job.cancel_requested)
+
+    if cancel:
+        _finish(job_id, "canceled", stage="canceled")
+        return
+
+    try:
+        _set_stage(job_id, "summarizing", "running")
+        with SessionLocal() as db:
+            note = note_service.generate(
+                db, item_id,
+                style=payload.get("style") or "",
+                provider_id=payload.get("provider_id") or None,
+                model_name=payload.get("model_name") or None,
+            )
+            note_service.persist(db, item_id, note)
+            job = db.get(Job, job_id)
+            item = db.get(LibraryItem, item_id)
+            if job is None or item is None:
+                return
+            item.note_status = "ready"
+            item.updated_at = utcnow()
+            job.status = "ready"
+            job.stage = "ready"
+            job.error_code = ""
+            job.error_message = ""
+            job.finished_at = utcnow()
+            job.lease_owner = None
+            job.lease_expires_at = None
+            db.commit()
+        logger.info(f"note job {job_id} → ready ({note.get('model_name')})")
+    except note_service.NoteError as exc:
+        logger.warning(f"note job {job_id} failed: {exc.code} {exc.message}")
+        _finish(job_id, "failed", stage="failed", code=exc.code, message=exc.message,
+                archive_status="failed")
+    except Exception as exc:  # noqa: BLE001
+        logger.error(f"note job {job_id} crashed: {exc}\n{traceback.format_exc()}")
+        _finish(job_id, "failed", stage="failed", code="internal_error",
+                message="生成笔记时出现未预期错误", archive_status="failed")
+
+
+async def worker_loop(stop: asyncio.Event) -> None:
+    """Claim and run jobs until ``stop`` is set."""
+    storage.purge_work_root()
+    limit = storage.archive_concurrency()
+    running: set[asyncio.Task] = set()
+
+    while not stop.is_set():
+        running = {task for task in running if not task.done()}
+        if len(running) >= limit:
+            await asyncio.sleep(POLL_SECONDS)
+            continue
+
+        claimed = None
+        try:
+            with SessionLocal() as db:
+                job = _claim(db)
+                if job is not None:
+                    claimed = job.id
+                    db.commit()
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"job claim failed: {exc}")
+            await asyncio.sleep(POLL_SECONDS)
+            continue
+
+        if claimed is None:
+            await asyncio.sleep(POLL_SECONDS)
+            continue
+
+        task = asyncio.create_task(asyncio.to_thread(execute_job, claimed))
+        running.add(task)
+
+    for task in running:
+        task.cancel()

@@ -1,0 +1,163 @@
+"""Produce a transcript for an archived item.
+
+Order matters and mirrors what the user would expect: platform subtitles are
+free and already timed, so they win; speech recognition is the fallback and its
+timestamps are only marked trustworthy when the engine says so.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+
+from app.db.models.library import LibraryItem, Transcript, utcnow
+from app.services.constant import SUPPORT_PLATFORM_MAP
+from app.services.transcriber_config_manager import TranscriberConfigManager
+from app.transcriber.transcriber_provider import get_transcriber
+from app.utils.logger import get_logger
+from app.services import storage
+
+logger = get_logger(__name__)
+
+AUDIO_SAMPLE_RATE = 16000
+
+
+class TranscriptError(Exception):
+    def __init__(self, code: str, message: str, retryable: bool = True):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.retryable = retryable
+
+
+def archived_video(item_id: str) -> Path | None:
+    path = storage.item_dir(item_id) / "media" / "video.mp4"
+    return path if path.is_file() else None
+
+
+def extract_audio(video: Path, target: Path) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-i", str(video), "-vn", "-ac", "1", "-ar", str(AUDIO_SAMPLE_RATE),
+            "-f", "wav", "-y", str(target),
+        ],
+        capture_output=True,
+        timeout=1800,
+    )
+    if result.returncode != 0 or not target.is_file() or target.stat().st_size == 0:
+        raise TranscriptError(
+            "audio_extract_failed",
+            f"从归档视频提取音轨失败：{result.stderr[-200:]!r}",
+            retryable=True,
+        )
+    return target
+
+
+def platform_subtitles(platform: str, url: str):
+    """Return the platform's own subtitles when available."""
+    downloader = SUPPORT_PLATFORM_MAP.get(platform)
+    if downloader is None or not url:
+        return None
+    try:
+        subtitle = downloader.download_subtitles(url)
+    except Exception as exc:  # noqa: BLE001 - subtitles are best-effort
+        logger.info(f"平台字幕不可用（{platform}）：{exc}")
+        return None
+    if subtitle and subtitle.full_text.strip() and subtitle.segments:
+        return subtitle
+    return None
+
+
+def _segments_payload(segments) -> list[dict]:
+    payload = []
+    for segment in segments or []:
+        start = float(getattr(segment, "start", 0) or 0)
+        end = float(getattr(segment, "end", start) or start)
+        text = (getattr(segment, "text", "") or "").strip()
+        if text:
+            payload.append({"start": start, "end": end, "text": text})
+    return payload
+
+
+def transcribe(item: LibraryItem, platform: str, url: str) -> dict:
+    """Blocking: subtitles → ASR. Returns the transcript payload to persist."""
+    subtitle = platform_subtitles(platform, url)
+    if subtitle is not None:
+        segments = _segments_payload(subtitle.segments)
+        return {
+            "language": subtitle.language or "",
+            "source": "platform-subtitles",
+            "timestamps_trusted": len(segments) > 1,
+            "full_text": subtitle.full_text.strip(),
+            "segments": segments,
+        }
+
+    video = archived_video(item.id)
+    if video is None:
+        raise TranscriptError(
+            "archive_required",
+            "需要先归档原始视频，才能进行语音转写",
+            retryable=False,
+        )
+
+    config = TranscriberConfigManager().get_config()
+    audio = storage.work_dir(f"transcript-{item.id}") / "audio.wav"
+    extract_audio(video, audio)
+    try:
+        transcriber = get_transcriber(
+            transcriber_type=config.get("transcriber_type"),
+            model_size=config.get("whisper_model_size"),
+        )
+        result = transcriber.transcript(str(audio))
+    except TranscriptError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise TranscriptError("transcription_failed", f"语音转写失败：{exc}", retryable=True) from exc
+    finally:
+        audio.unlink(missing_ok=True)
+
+    segments = _segments_payload(result.segments)
+    meta = (result.raw or {}).get("_guangji", {}) if isinstance(result.raw, dict) else {}
+    return {
+        "language": result.language or "",
+        "source": meta.get("source") or config.get("transcriber_type") or "asr",
+        "timestamps_trusted": bool(meta.get("timestamps_available")) and len(segments) > 1,
+        "full_text": (result.full_text or "").strip(),
+        "segments": segments,
+    }
+
+
+def persist(db, item_id: str, payload: dict) -> Transcript:
+    record = db.get(Transcript, item_id)
+    if record is None:
+        record = Transcript(item_id=item_id)
+        db.add(record)
+    record.language = payload.get("language") or ""
+    record.source = payload.get("source") or ""
+    record.timestamps_trusted = bool(payload.get("timestamps_trusted"))
+    record.full_text = payload.get("full_text") or ""
+    record.segments = json.dumps(payload.get("segments") or [], ensure_ascii=False)
+    record.created_at = utcnow()
+    db.flush()
+    return record
+
+
+def load(db, item_id: str) -> dict | None:
+    record = db.get(Transcript, item_id)
+    if record is None:
+        return None
+    try:
+        segments = json.loads(record.segments)
+    except ValueError:
+        segments = []
+    return {
+        "item_id": item_id,
+        "language": record.language,
+        "source": record.source,
+        "timestamps_trusted": bool(record.timestamps_trusted),
+        "full_text": record.full_text,
+        "segments": segments,
+    }

@@ -1,0 +1,66 @@
+/* Library design tokens.
+ *
+ * The palette is intentional: a quiet stone canvas, paper surfaces and one
+ * moss accent. It is defined here as Tailwind v4 theme tokens so every new
+ * page (library, detail, queue, settings) shares the same vocabulary instead
+ * of each screen inventing its own colours.
+ */
+@theme {
+  --color-canvas: #f5f6f3;
+  --color-shell: #eef1eb;
+  --color-paper: #ffffff;
+  --color-ink: #25352e;
+  --color-ink-soft: #4c5c50;
+  --color-muted: #6f7873;
+  --color-line: #e3e8e2;
+  --color-line-strong: #cdd8cc;
+  --color-accent: #35745d;
+  --color-accent-strong: #285b47;
+  --color-accent-soft: #e8f0e9;
+  --color-accent-wash: #edf4e8;
+  --color-warn: #af714d;
+  --color-info: #5f6a8a;
+
+  --radius-card: 12px;
+  --radius-control: 8px;
+
+  --font-display: 'Songti SC', 'Noto Serif CJK SC', Georgia, serif;
+}
+
+@layer base {
+  .lib-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+
+  .lib-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .lib-scroll::-webkit-scrollbar-thumb {
+    background: var(--color-line-strong);
+    border-radius: 999px;
+  }
+
+  .lib-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+@layer components {
+  .lib-focus {
+    outline: none;
+  }
+
+  .lib-focus:focus-visible {
+    outline: 3px solid #75a58c;
+    outline-offset: 2px;
+  }
+
+  /* Card art keeps a fixed aspect ratio so the grid never reflows while
+     covers load. */
+  .lib-cover {
+    aspect-ratio: 1.72;
+  }
+}

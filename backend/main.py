@@ -68,11 +68,27 @@ async def lifespan(app: FastAPI):
             logger.info(f"           已应用全局代理到环境变量: {_proxy}")
 
         logger.info("[startup 5/5] 启动完成，等待请求")
+
+        # Library archive worker: claims queued jobs from SQLite and runs them
+        # outside the request path.
+        import asyncio
+        from app.services.job_service import worker_loop
+
+        worker_stop = asyncio.Event()
+        worker_task = asyncio.create_task(worker_loop(worker_stop))
+        logger.info("           归档 worker 已启动")
     except Exception:
         logger.exception("[startup FAILED] 后端启动期异常，详见堆栈；容器会退出并由 restart 策略决定是否重试")
         raise
 
     yield
+
+    worker_stop.set()
+    worker_task.cancel()
+    try:
+        await worker_task
+    except (asyncio.CancelledError, Exception):
+        pass
 
 app = create_app(lifespan=lifespan)
 

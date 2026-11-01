@@ -1,0 +1,116 @@
+"""Turn a pasted link into a content identity.
+
+Collection must never require a platform adapter: anything we cannot recognise
+is stored as a link so the user's intent is preserved, with an explicit
+"unsupported for archiving" outcome instead of a failed collection.
+"""
+
+from dataclasses import dataclass
+import re
+from urllib.parse import parse_qs, urlparse
+
+URL_IN_TEXT = re.compile(r"https?://[^\s<>\"')]+", re.I)
+BVID = re.compile(r"BV[0-9A-Za-z]{10}(?![0-9A-Za-z])")
+
+VIDEO_HOSTS = {
+    "bilibili.com": "bilibili",
+    "b23.tv": "bilibili",
+    "youtube.com": "youtube",
+    "youtu.be": "youtube",
+    "douyin.com": "douyin",
+    "iesdouyin.com": "douyin",
+    "kuaishou.com": "kuaishou",
+}
+
+
+@dataclass(frozen=True)
+class ParsedLink:
+    kind: str
+    platform: str
+    source_id: str | None
+    canonical_url: str
+    original_url: str
+
+
+def _platform_for(host: str) -> str:
+    host = host.lower().split(":")[0]
+    for suffix, platform in VIDEO_HOSTS.items():
+        if host == suffix or host.endswith("." + suffix):
+            return platform
+    return ""
+
+
+def _first_url(text: str) -> str:
+    text = (text or "").strip()
+    if not text:
+        raise ValueError("请输入内容链接")
+    match = URL_IN_TEXT.search(text)
+    if match:
+        return match.group(0)
+    if BVID.search(text) or re.fullmatch(r"BV[0-9A-Za-z]{10}", text):
+        return text  # bare BV id
+    raise ValueError("没有识别到有效链接，请粘贴完整的 http(s) 地址")
+
+
+def parse_link(text: str) -> ParsedLink:
+    raw = _first_url(text)
+
+    if not raw.lower().startswith(("http://", "https://")):
+        found = BVID.search(raw)
+        if not found:
+            raise ValueError("没有识别到有效链接，请粘贴完整的 http(s) 地址")
+        return _bilibili_from_bvid(found.group(0), None, raw)
+
+    parsed = urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("只支持 http 或 https 链接")
+
+    platform = _platform_for(parsed.hostname)
+    query = parse_qs(parsed.query)
+
+    if platform == "bilibili":
+        found = BVID.search(raw) or (BVID.search(parsed.path) if parsed.path else None)
+        if found:
+            page = query.get("p", [None])[0]
+            return _bilibili_from_bvid(found.group(0), page, raw)
+        # Short links (b23.tv) stay unresolved here; resolution happens in the
+        # archive job so collection stays fast and offline-tolerant.
+        return ParsedLink("video", "bilibili", None, f"https://{parsed.hostname}{parsed.path}", raw)
+
+    if platform == "youtube":
+        video_id = query.get("v", [None])[0]
+        if not video_id and parsed.hostname.endswith("youtu.be"):
+            video_id = parsed.path.strip("/").split("/")[0] or None
+        if not video_id and parsed.path.startswith("/shorts/"):
+            video_id = parsed.path.strip("/").split("/")[1]
+        canonical = (
+            f"https://www.youtube.com/watch?v={video_id}" if video_id else raw.split("#")[0]
+        )
+        return ParsedLink("video", "youtube", video_id, canonical, raw)
+
+    if platform in ("douyin", "kuaishou"):
+        segments = [s for s in parsed.path.split("/") if s]
+        source_id = segments[-1] if segments and re.fullmatch(r"[\w-]{6,}", segments[-1]) else None
+        return ParsedLink("video", platform, source_id, raw.split("#")[0], raw)
+
+    # Any other http(s) page is treated as an article candidate. Whether it can
+    # be archived is decided by the article adapter, not by collection.
+    path = parsed.path or "/"
+    kind = "article" if path not in ("", "/") or query else "link"
+    return ParsedLink(kind, "web", None, raw.split("#")[0], raw)
+
+
+def _bilibili_from_bvid(bvid: str, page: str | None, raw: str) -> ParsedLink:
+    page_no = 1
+    if page:
+        try:
+            page_no = int(page)
+        except ValueError:
+            page_no = 1
+    if not 1 <= page_no <= 10000:
+        raise ValueError("分 P 序号无效")
+    source_id = bvid if page_no == 1 else f"{bvid}_p{page_no}"
+    canonical = f"https://www.bilibili.com/video/{bvid}"
+    if page_no > 1:
+        canonical += f"?p={page_no}"
+    return ParsedLink("video", "bilibili", source_id, canonical, raw)

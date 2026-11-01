@@ -1,0 +1,533 @@
+"""HTTP surface for the content library.
+
+Success responses use the project envelope (``code: 0``). Failures carry the
+HTTP status plus a stable machine code so clients can react without parsing
+prose.
+"""
+
+import mimetypes
+from typing import Any, Iterator, Literal
+
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.engine import get_db
+from app.db.models.library import Asset
+from app.services import (
+    article_service,
+    job_service,
+    library_service as lib,
+    note_service,
+    storage,
+    transcript_service,
+)
+from app.utils.logger import get_logger
+from app.utils.response import ResponseWrapper as R
+
+logger = get_logger(__name__)
+router = APIRouter()
+
+
+def failure(err: lib.LibraryError) -> JSONResponse:
+    return JSONResponse(
+        status_code=err.status,
+        content={"code": err.code, "msg": err.message, "data": None},
+    )
+
+
+class CreateItemRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=4000)
+    title: str = Field(default="", max_length=500)
+    author: str = Field(default="", max_length=200)
+    collection_ids: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+
+
+class UpdateItemRequest(BaseModel):
+    title: str | None = None
+    author: str | None = None
+    starred: bool | None = None
+    later: bool | None = None
+    trashed: bool | None = None
+    tags: list[str] | None = None
+    collection_ids: list[str] | None = None
+    expected_revision: int | None = None
+
+
+class ProgressRequest(BaseModel):
+    position_seconds: float | None = Field(default=None, ge=0)
+    anchor: dict[str, Any] | None = None
+
+
+class PersonalNoteRequest(BaseModel):
+    content: str = Field(default="", max_length=200_000)
+
+
+class CollectionRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class NoteRequest(BaseModel):
+    style: str = Field(default="", max_length=120)
+    provider_id: str | None = None
+    model_name: str | None = None
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    history: list[dict[str, Any]] = Field(default_factory=list)
+    provider_id: str | None = None
+    model_name: str | None = None
+
+
+@router.get("/library/items")
+def list_items(
+    db: Session = Depends(get_db),
+    q: str = Query(default="", max_length=200),
+    kind: Literal["", "video", "article", "link"] = "",
+    platform: str = "",
+    collection_id: str = "",
+    tag: str = "",
+    archive_status: str = "",
+    note_status: str = "",
+    starred: bool | None = None,
+    later: bool | None = None,
+    trashed: bool = False,
+    sort: Literal["new", "old"] = "new",
+    cursor: str = "",
+    limit: int = 30,
+):
+    try:
+        data = lib.list_items(
+            db,
+            q=q, kind=kind, platform=platform, collection_id=collection_id, tag=tag,
+            archive_status=archive_status, note_status=note_status,
+            starred=starred, later=later, trashed=trashed, sort=sort,
+            cursor=cursor, limit=limit,
+        )
+    except lib.LibraryError as err:
+        return failure(err)
+    return R.success(data=data)
+
+
+@router.post("/library/items")
+def create_item(body: CreateItemRequest, db: Session = Depends(get_db)):
+    try:
+        item, created = lib.create_item(
+            db,
+            url=body.url,
+            title=body.title,
+            author=body.author,
+            collection_ids=body.collection_ids,
+            tags=body.tags,
+        )
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    except ValueError as exc:  # ingestion rejects unusable input
+        db.rollback()
+        return JSONResponse(status_code=400, content={"code": "invalid_link", "msg": str(exc), "data": None})
+    except Exception:
+        db.rollback()
+        logger.exception("create_item failed")
+        return JSONResponse(status_code=500, content={"code": "internal_error", "msg": "收藏失败，请稍后再试", "data": None})
+    return R.success(data={"item": item, "created": created}, msg="已加入收藏库" if created else "这条内容已在收藏库")
+
+
+@router.get("/library/items/{item_id}")
+def item_detail(item_id: str, db: Session = Depends(get_db)):
+    try:
+        return R.success(data=lib.get_item_detail(db, item_id))
+    except lib.LibraryError as err:
+        return failure(err)
+
+
+@router.patch("/library/items/{item_id}")
+def update_item(item_id: str, body: UpdateItemRequest, db: Session = Depends(get_db)):
+    patch = body.model_dump(exclude_unset=True)
+    expected = patch.pop("expected_revision", None)
+    try:
+        data = lib.update_item(db, item_id, patch, expected_revision=expected)
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    return R.success(data=data)
+
+
+@router.post("/library/items/{item_id}/trash")
+def trash_item(item_id: str, db: Session = Depends(get_db)):
+    try:
+        data = lib.update_item(db, item_id, {"trashed": True})
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    return R.success(data=data, msg="已移入回收站")
+
+
+@router.post("/library/items/{item_id}/restore")
+def restore_item(item_id: str, db: Session = Depends(get_db)):
+    try:
+        data = lib.update_item(db, item_id, {"trashed": False})
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    return R.success(data=data, msg="已恢复")
+
+
+@router.put("/library/items/{item_id}/progress")
+def save_progress(item_id: str, body: ProgressRequest, db: Session = Depends(get_db)):
+    try:
+        data = lib.save_progress(db, item_id, position_seconds=body.position_seconds, anchor=body.anchor)
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    return R.success(data=data)
+
+
+@router.put("/library/items/{item_id}/note")
+def save_personal_note(item_id: str, body: PersonalNoteRequest, db: Session = Depends(get_db)):
+    try:
+        data = lib.save_personal_note(db, item_id, body.content)
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    return R.success(data=data)
+
+
+@router.get("/library/facets")
+def library_facets(db: Session = Depends(get_db)):
+    return R.success(data=lib.facets(db))
+
+
+@router.get("/library/collections")
+def get_collections(db: Session = Depends(get_db)):
+    return R.success(data=lib.list_collections(db))
+
+
+@router.post("/library/collections")
+def post_collection(body: CollectionRequest, db: Session = Depends(get_db)):
+    try:
+        data = lib.create_collection(db, body.name)
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    return R.success(data=data, msg="收藏夹已创建")
+
+
+@router.patch("/library/collections/{collection_id}")
+def patch_collection(collection_id: str, body: CollectionRequest, db: Session = Depends(get_db)):
+    try:
+        data = lib.rename_collection(db, collection_id, body.name)
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    return R.success(data=data)
+
+
+@router.delete("/library/collections/{collection_id}")
+def remove_collection(collection_id: str, db: Session = Depends(get_db)):
+    try:
+        lib.delete_collection(db, collection_id)
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    return R.success(msg="收藏夹已删除，内容仍在收藏库中")
+
+
+# --------------------------------------------------------------------------
+# archive jobs
+# --------------------------------------------------------------------------
+
+@router.post("/library/items/{item_id}/archive")
+def archive_item(item_id: str, db: Session = Depends(get_db)):
+    try:
+        job, created = job_service.enqueue_archive(db, item_id)
+        db.commit()
+    except lib.LibraryError as err:
+        db.rollback()
+        return failure(err)
+    except ValueError:
+        db.rollback()
+        return JSONResponse(status_code=404, content={"code": "item_not_found", "msg": "收藏不存在", "data": None})
+    return R.success(
+        data={"job": job_service.job_dto(job), "created": created},
+        msg="已加入归档队列" if created else "归档任务已在进行中",
+    )
+
+
+@router.get("/library/jobs")
+def get_jobs(item_id: str = "", limit: int = 50, db: Session = Depends(get_db)):
+    jobs = job_service.list_jobs(db, item_id=item_id, limit=limit)
+    return R.success(data=[job_service.job_dto(job) for job in jobs])
+
+
+@router.post("/library/jobs/{job_id}/cancel")
+def cancel_job(job_id: str, db: Session = Depends(get_db)):
+    try:
+        job = job_service.request_cancel(db, job_id)
+        db.commit()
+    except ValueError as err:
+        db.rollback()
+        return JSONResponse(status_code=409, content={"code": str(err), "msg": "任务当前不可取消", "data": None})
+    return R.success(data=job_service.job_dto(job), msg="已请求取消")
+
+
+@router.post("/library/jobs/{job_id}/retry")
+def retry_job(job_id: str, db: Session = Depends(get_db)):
+    try:
+        job = job_service.retry_job(db, job_id)
+        db.commit()
+    except ValueError as err:
+        db.rollback()
+        message = "重试次数已用尽" if str(err) == "attempts_exhausted" else "这个任务当前不能重试"
+        return JSONResponse(status_code=409, content={"code": str(err), "msg": message, "data": None})
+    return R.success(data=job_service.job_dto(job), msg="已重新排队")
+
+
+# --------------------------------------------------------------------------
+# media access
+# --------------------------------------------------------------------------
+
+MIME_TYPES = {
+    "video": "video/mp4",
+    "poster": "image/jpeg",
+    "subtitle": "text/vtt",
+    "transcript": "application/json",
+    "note": "text/markdown",
+    "snapshot": "text/html",
+}
+CHUNK_SIZE = 256 * 1024
+
+
+def _range_iterator(path, start: int, end: int) -> Iterator[bytes]:
+    with path.open("rb") as handle:
+        handle.seek(start)
+        remaining = end - start + 1
+        while remaining > 0:
+            chunk = handle.read(min(CHUNK_SIZE, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+
+
+def _parse_range(header: str, size: int) -> tuple[int, int] | None:
+    """Return an inclusive (start, end) or None when the header is unsatisfiable."""
+    if not header.startswith("bytes="):
+        return None
+    spec = header[len("bytes="):].split(",")[0].strip()
+    if "-" not in spec:
+        return None
+    raw_start, raw_end = spec.split("-", 1)
+    try:
+        if raw_start == "":
+            length = int(raw_end)
+            if length <= 0:
+                return None
+            start = max(0, size - length)
+            end = size - 1
+        else:
+            start = int(raw_start)
+            end = int(raw_end) if raw_end else size - 1
+    except ValueError:
+        return None
+    if start > end or start >= size:
+        return None
+    return start, min(end, size - 1)
+
+
+@router.api_route("/library/assets/{asset_id}", methods=["GET", "HEAD"])
+def get_asset(asset_id: str, request: Request, db: Session = Depends(get_db)):
+    asset = db.get(Asset, asset_id)
+    if asset is None:
+        return JSONResponse(status_code=404, content={"code": "asset_not_found", "msg": "文件不存在", "data": None})
+
+    try:
+        path = storage.resolve_asset(asset.rel_path)
+    except ValueError:
+        return JSONResponse(status_code=400, content={"code": "asset_path_invalid", "msg": "文件路径异常", "data": None})
+
+    if not path.is_file():
+        return JSONResponse(status_code=404, content={"code": "asset_missing", "msg": "本地文件缺失", "data": None})
+
+    size = path.stat().st_size
+    media_type = MIME_TYPES.get(asset.kind, "application/octet-stream")
+    headers = {"accept-ranges": "bytes", "content-type": media_type}
+
+    range_header = request.headers.get("range")
+    if range_header:
+        parsed = _parse_range(range_header, size)
+        if parsed is None:
+            return JSONResponse(
+                status_code=416,
+                headers={"content-range": f"bytes */{size}"},
+                content={"code": "range_not_satisfiable", "msg": "请求范围无效", "data": None},
+            )
+        start, end = parsed
+        headers["content-range"] = f"bytes {start}-{end}/{size}"
+        headers["content-length"] = str(end - start + 1)
+        if request.method == "HEAD":
+            return StreamingResponse(iter(()), status_code=206, headers=headers)
+        return StreamingResponse(_range_iterator(path, start, end), status_code=206, headers=headers)
+
+    headers["content-length"] = str(size)
+    if request.method == "HEAD":
+        return StreamingResponse(iter(()), status_code=200, headers=headers)
+    return StreamingResponse(_range_iterator(path, 0, size - 1), status_code=200, headers=headers)
+
+
+@router.get("/library/items/{item_id}/assets")
+def item_assets(item_id: str, db: Session = Depends(get_db)):
+    try:
+        lib.get_item(db, item_id)
+    except lib.LibraryError as err:
+        return failure(err)
+    rows = db.execute(select(Asset).where(Asset.item_id == item_id)).scalars()
+    return R.success(data=[
+        {
+            "id": row.id,
+            "kind": row.kind,
+            "bytes": row.bytes,
+            "sha256": row.sha256,
+            "status": row.status,
+            "url": f"/api/library/assets/{row.id}",
+        }
+        for row in rows
+    ])
+
+
+@router.get("/library/items/{item_id}/article")
+def get_article(item_id: str, db: Session = Depends(get_db)):
+    try:
+        item = lib.get_item(db, item_id)
+    except lib.LibraryError as err:
+        return failure(err)
+    article = article_service.load_article(item_id)
+    if article is None:
+        return JSONResponse(
+            status_code=404,
+            content={"code": "article_not_archived", "msg": "这篇文章还没有可离线阅读的正文", "data": None},
+        )
+    return R.success(data={**article, "archive_status": item.archive_status})
+
+
+@router.get("/library/items/{item_id}/resources/{filename}")
+def get_article_resource(item_id: str, filename: str):
+    try:
+        path = article_service.resolve_resource(item_id, filename)
+    except ValueError:
+        return JSONResponse(status_code=400, content={"code": "resource_invalid", "msg": "资源路径异常", "data": None})
+    if not path.is_file():
+        return JSONResponse(status_code=404, content={"code": "resource_missing", "msg": "资源文件缺失", "data": None})
+    media_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={"cache-control": "private, max-age=31536000, immutable"},
+    )
+
+
+@router.get("/library/storage")
+def storage_info(db: Session = Depends(get_db)):
+    try:
+        usage = storage.disk_usage()
+    except OSError as exc:
+        return JSONResponse(status_code=503, content={"code": "storage_unavailable", "msg": f"归档目录不可用：{exc}", "data": None})
+    archived = db.execute(select(Asset).where(Asset.kind == "video")).scalars().all()
+    return R.success(
+        data={
+            **usage,
+            "archived_files": len(archived),
+            "archived_bytes": sum(row.bytes for row in archived),
+            "max_height": storage.archive_max_height(),
+        }
+    )
+
+
+# --------------------------------------------------------------------------
+# transcript, notes and grounded Q&A
+# --------------------------------------------------------------------------
+
+@router.post("/library/items/{item_id}/transcript")
+def start_transcript(item_id: str, db: Session = Depends(get_db)):
+    try:
+        job, created = job_service.enqueue_transcript(db, item_id)
+        db.commit()
+    except ValueError:
+        db.rollback()
+        return JSONResponse(status_code=404, content={"code": "item_not_found", "msg": "收藏不存在", "data": None})
+    return R.success(
+        data={"job": job_service.job_dto(job), "created": created},
+        msg="已加入转写队列" if created else "转写任务已在进行中",
+    )
+
+
+@router.get("/library/items/{item_id}/transcript")
+def get_transcript(item_id: str, db: Session = Depends(get_db)):
+    try:
+        lib.get_item(db, item_id)
+    except lib.LibraryError as err:
+        return failure(err)
+    data = transcript_service.load(db, item_id)
+    if data is None:
+        return JSONResponse(status_code=404, content={"code": "transcript_missing", "msg": "还没有转写文本", "data": None})
+    return R.success(data=data)
+
+
+@router.post("/library/items/{item_id}/notes")
+def start_note(item_id: str, body: NoteRequest, db: Session = Depends(get_db)):
+    try:
+        job, created = job_service.enqueue_note(
+            db, item_id,
+            {"style": body.style, "provider_id": body.provider_id, "model_name": body.model_name},
+        )
+        db.commit()
+    except ValueError:
+        db.rollback()
+        return JSONResponse(status_code=404, content={"code": "item_not_found", "msg": "收藏不存在", "data": None})
+    return R.success(
+        data={"job": job_service.job_dto(job), "created": created},
+        msg="已加入笔记队列" if created else "笔记任务已在进行中",
+    )
+
+
+@router.get("/library/items/{item_id}/notes")
+def list_notes(item_id: str, db: Session = Depends(get_db)):
+    try:
+        lib.get_item(db, item_id)
+    except lib.LibraryError as err:
+        return failure(err)
+    return R.success(data=note_service.list_notes(db, item_id))
+
+
+@router.get("/library/items/{item_id}/notes/{version_id}")
+def get_note(item_id: str, version_id: str, db: Session = Depends(get_db)):
+    try:
+        return R.success(data=note_service.get_note(db, item_id, version_id))
+    except note_service.NoteError as err:
+        return JSONResponse(status_code=404, content={"code": err.code, "msg": err.message, "data": None})
+
+
+@router.post("/library/items/{item_id}/ask")
+def ask(item_id: str, body: AskRequest, db: Session = Depends(get_db)):
+    try:
+        data = note_service.ask(
+            db, item_id, body.question,
+            history=body.history, provider_id=body.provider_id, model_name=body.model_name,
+        )
+    except note_service.NoteError as err:
+        status = 409 if err.code == "transcript_required" else 400
+        return JSONResponse(status_code=status, content={"code": err.code, "msg": err.message, "data": None})
+    return R.success(data=data)

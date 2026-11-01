@@ -1,0 +1,170 @@
+import request from '@/utils/request'
+import type {
+  ArticleSnapshot,
+  ContentItemDetail,
+  CreateItemInput,
+  CreateItemResult,
+  LibraryCollection,
+  LibraryFacets,
+  LibraryFilters,
+  LibraryPage,
+} from '@/types/library'
+
+function toParams(filters: LibraryFilters): Record<string, string | number | boolean> {
+  const params: Record<string, string | number | boolean> = {}
+  for (const [key, value] of Object.entries(filters)) {
+    if (value === undefined || value === null || value === '' || value === false) continue
+    params[key] = value as string | number | boolean
+  }
+  return params
+}
+
+export const listItems = (filters: LibraryFilters): Promise<LibraryPage> =>
+  request.get('/library/items', { params: toParams(filters) })
+
+export const getItem = (id: string): Promise<ContentItemDetail> =>
+  request.get(`/library/items/${id}`)
+
+export const createItem = (input: CreateItemInput): Promise<CreateItemResult> =>
+  request.post('/library/items', input, { suppressToast: true })
+
+export const updateItem = (
+  id: string,
+  patch: Partial<Pick<ContentItemDetail, 'title' | 'author' | 'starred' | 'later' | 'trashed'>> & {
+    tags?: string[]
+    collection_ids?: string[]
+    expected_revision?: number
+  }
+): Promise<ContentItemDetail> => request.patch(`/library/items/${id}`, patch)
+
+export const trashItem = (id: string): Promise<ContentItemDetail> =>
+  request.post(`/library/items/${id}/trash`)
+
+export const restoreItem = (id: string): Promise<ContentItemDetail> =>
+  request.post(`/library/items/${id}/restore`)
+
+export const saveProgress = (
+  id: string,
+  payload: { position_seconds?: number; anchor?: Record<string, unknown> }
+) => request.put(`/library/items/${id}/progress`, payload)
+
+export const savePersonalNote = (id: string, content: string) =>
+  request.put(`/library/items/${id}/note`, { content })
+
+export const getFacets = (): Promise<LibraryFacets> => request.get('/library/facets')
+
+export const listCollections = (): Promise<LibraryCollection[]> =>
+  request.get('/library/collections')
+
+export const createCollection = (name: string): Promise<LibraryCollection> =>
+  request.post('/library/collections', { name }, { suppressToast: true })
+
+export const renameCollection = (id: string, name: string): Promise<LibraryCollection> =>
+  request.patch(`/library/collections/${id}`, { name }, { suppressToast: true })
+
+export const deleteCollection = (id: string): Promise<null> =>
+  request.delete(`/library/collections/${id}`)
+
+export interface ArchiveJob {
+  id: string
+  item_id: string
+  kind: string
+  status: 'queued' | 'running' | 'ready' | 'failed' | 'canceled'
+  stage: string
+  attempts: number
+  max_attempts: number
+  error_code: string
+  error_message: string
+}
+
+export const archiveItem = (id: string): Promise<{ job: ArchiveJob; created: boolean }> =>
+  request.post(`/library/items/${id}/archive`, undefined, { suppressToast: true })
+
+export const listItemAssets = (id: string): Promise<
+  { id: string; kind: string; bytes: number; sha256: string | null; status: string; url: string }[]
+> => request.get(`/library/items/${id}/assets`)
+
+export const listJobs = (itemId = ''): Promise<ArchiveJob[]> =>
+  request.get('/library/jobs', { params: itemId ? { item_id: itemId } : {} })
+
+export const retryJob = (jobId: string): Promise<ArchiveJob> =>
+  request.post(`/library/jobs/${jobId}/retry`, undefined, { suppressToast: true })
+
+export const cancelJob = (jobId: string): Promise<ArchiveJob> =>
+  request.post(`/library/jobs/${jobId}/cancel`, undefined, { suppressToast: true })
+
+export const getStorage = (): Promise<{
+  archive_root: string
+  total_bytes: number
+  free_bytes: number
+  used_bytes: number
+  archived_files: number
+  archived_bytes: number
+  max_height: number
+}> => request.get('/library/storage')
+
+export const getArticle = (id: string): Promise<ArticleSnapshot> =>
+  request.get(`/library/items/${id}/article`, { suppressToast: true })
+
+export interface TranscriptSegment {
+  start: number
+  end: number
+  text: string
+}
+
+export interface TranscriptPayload {
+  item_id: string
+  language: string
+  source: string
+  timestamps_trusted: boolean
+  full_text: string
+  segments: TranscriptSegment[]
+}
+
+export interface NoteVersionSummary {
+  id: string
+  model_name: string
+  style: string
+  created_at: string | null
+  preview: string
+}
+
+export interface NoteVersion {
+  id: string
+  content: string
+  model_name: string
+  style: string
+  created_at: string | null
+}
+
+export interface AskResult {
+  answer: string
+  model_name: string
+  citations: { seconds: number; label: string }[]
+  used_segments: number
+  timestamps_trusted: boolean
+}
+
+export const getTranscript = (id: string): Promise<TranscriptPayload> =>
+  request.get(`/library/items/${id}/transcript`, { suppressToast: true })
+
+export const startTranscript = (id: string) =>
+  request.post(`/library/items/${id}/transcript`, undefined, { suppressToast: true })
+
+export const listNotes = (id: string): Promise<NoteVersionSummary[]> =>
+  request.get(`/library/items/${id}/notes`, { suppressToast: true })
+
+export const getNote = (id: string, versionId: string): Promise<NoteVersion> =>
+  request.get(`/library/items/${id}/notes/${versionId}`, { suppressToast: true })
+
+export const startNote = (
+  id: string,
+  payload: { style?: string; provider_id?: string | null; model_name?: string | null }
+) => request.post(`/library/items/${id}/notes`, payload, { suppressToast: true })
+
+export const askItem = (
+  id: string,
+  question: string,
+  history: { role: string; content: string }[] = []
+): Promise<AskResult> =>
+  request.post(`/library/items/${id}/ask`, { question, history }, { suppressToast: true })

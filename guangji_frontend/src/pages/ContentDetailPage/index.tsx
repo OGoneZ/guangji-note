@@ -1,0 +1,316 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Archive, ArrowLeft, ExternalLink, Loader2, Star, Trash2 } from 'lucide-react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import toast from 'react-hot-toast'
+import CoverArt from '@/pages/LibraryPage/components/CoverArt'
+import VideoWorkspace, { type LibraryAsset } from './components/VideoWorkspace'
+import ArticleReader from './components/ArticleReader'
+import InsightPanel from './components/InsightPanel'
+import { useViewPreferences } from '@/hooks/useViewPreferences'
+import { ArchiveBadge, NoteBadge } from '@/pages/LibraryPage/components/StatusBadge'
+import {
+  archiveItem,
+  getArticle,
+  getItem,
+  listItemAssets,
+  savePersonalNote,
+  trashItem,
+  updateItem,
+} from '@/services/library'
+import { queryKeys } from '@/lib/queryClient'
+
+const ARCHIVE_HINT: Record<string, string> = {
+  none: '这份内容目前只保存了链接。原链接一旦失效，内容将无法再获取。',
+  queued: '已进入归档队列，等待处理。收藏和笔记不受影响。',
+  running: '正在下载原始内容，完成后会校验完整性与可播放性。',
+  verifying: '正在校验归档文件，通过后才会标记为已归档。',
+  ready: '完整副本已保存在本地存储，不依赖原平台。',
+  failed: '归档没有完成，收藏与笔记仍然保留。',
+  canceled: '归档已取消。可以稍后重新发起。',
+  missing: '记录显示已归档，但本地文件当前不可访问。',
+}
+
+export default function ContentDetailPage() {
+  const { id = '' } = useParams()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const [note, setNote] = useState('')
+  const [noteLoaded, setNoteLoaded] = useState(false)
+  const [focus, setFocus] = useState(false)
+  const seekRef = useRef<((seconds: number) => void) | null>(null)
+  const registerSeek = useCallback((seek: (seconds: number) => void) => {
+    seekRef.current = seek
+  }, [])
+  const seekTo = useCallback((seconds: number) => {
+    seekRef.current?.(seconds)
+  }, [])
+
+  const itemQuery = useQuery({
+    queryKey: queryKeys.item(id),
+    queryFn: () => getItem(id),
+    enabled: Boolean(id),
+    // Keep polling while any of the item's independent jobs are in flight.
+    refetchInterval: query => {
+      if (!query.state.data) return false
+      const { archive_status, transcript_status, note_status } = query.state.data
+      const pending = (value: string) => ['queued', 'running'].includes(value)
+      return pending(archive_status) || pending(transcript_status) || pending(note_status) || archive_status === 'verifying'
+        ? 2500
+        : false
+    },
+  })
+
+  const assetsQuery = useQuery({
+    queryKey: ['library', 'assets', id],
+    queryFn: () => listItemAssets(id),
+    enabled: Boolean(id),
+  })
+
+  const { preferences } = useViewPreferences()
+  const articleQuery = useQuery({
+    queryKey: ['library', 'article', id],
+    queryFn: () => getArticle(id),
+    enabled: Boolean(id) && itemQuery.data?.kind === 'article' && itemQuery.data?.archive_status === 'ready',
+    retry: false,
+  })
+
+  useEffect(() => {
+    if (itemQuery.data && !noteLoaded) {
+      setNote(itemQuery.data.personal_note.content)
+      setNoteLoaded(true)
+    }
+  }, [itemQuery.data, noteLoaded])
+
+  const patch = useMutation({
+    mutationFn: (payload: Parameters<typeof updateItem>[1]) => updateItem(id, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['library'] })
+    },
+  })
+
+  const saveNote = useMutation({
+    mutationFn: () => savePersonalNote(id, note),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['library'] })
+      toast.success('想法已保存')
+    },
+  })
+
+  const remove = useMutation({
+    mutationFn: () => trashItem(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['library'] })
+      toast.success('已移入回收站')
+      navigate('/')
+    },
+  })
+
+  const archive = useMutation({
+    mutationFn: () => archiveItem(id),
+    onSuccess: data => {
+      queryClient.invalidateQueries({ queryKey: ['library'] })
+      toast.success(data.created ? '已加入归档队列' : '归档任务已在进行中')
+    },
+    onError: (err: { msg?: string }) => toast.error(err?.msg || '无法开始归档'),
+  })
+
+  useEffect(() => {
+    if (!focus) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setFocus(false)
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [focus])
+
+  if (itemQuery.isPending) {
+    return (
+      <div className="grid h-full place-items-center bg-canvas text-muted">
+        <Loader2 className="h-5 w-5 animate-spin" />
+      </div>
+    )
+  }
+
+  if (itemQuery.isError || !itemQuery.data) {
+    return (
+      <div className="grid h-full place-items-center bg-canvas">
+        <div className="text-center">
+          <p className="text-[15px] font-medium text-ink">这份收藏不存在</p>
+          <Link to="/" className="lib-focus mt-3 inline-block text-[12px] text-accent underline">
+            返回收藏库
+          </Link>
+        </div>
+      </div>
+    )
+  }
+
+  const item = itemQuery.data
+
+  return (
+    <div className="lib-scroll h-screen overflow-y-auto bg-canvas text-ink">
+      <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-line bg-canvas/95 px-6 py-3 backdrop-blur">
+        <button
+          type="button"
+          onClick={() => navigate('/')}
+          className="lib-focus inline-flex items-center gap-2 rounded-md px-2 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          返回收藏库
+        </button>
+        <div className="ml-auto flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => patch.mutate({ later: !item.later })}
+            aria-pressed={item.later}
+            className="lib-focus rounded-[var(--radius-control)] border border-line bg-paper px-3 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
+          >
+            {item.later ? '移出稍后看' : '稍后看'}
+          </button>
+          <button
+            type="button"
+            onClick={() => patch.mutate({ starred: !item.starred })}
+            aria-pressed={item.starred}
+            className="lib-focus inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-paper px-3 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
+          >
+            <Star className={`h-3.5 w-3.5 ${item.starred ? 'fill-[#e4c17e] text-[#b28d43]' : ''}`} />
+            {item.starred ? '已星标' : '星标'}
+          </button>
+          <button
+            type="button"
+            onClick={() => remove.mutate()}
+            className="lib-focus inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-paper px-3 py-1.5 text-[12px] text-ink-soft hover:bg-[#f7ece6] hover:text-warn"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            移入回收站
+          </button>
+        </div>
+      </header>
+
+      <div
+        className={
+          focus
+            ? 'mx-auto w-full max-w-[1280px] px-6 py-5'
+            : 'mx-auto grid w-full max-w-[1280px] gap-8 px-6 py-7 lg:grid-cols-[minmax(0,1fr)_340px]'
+        }
+      >
+        <main className="min-w-0">
+          {item.kind === 'video' ? (
+            <VideoWorkspace
+              item={item}
+              assets={(assetsQuery.data ?? []) as LibraryAsset[]}
+              focus={focus}
+              onToggleFocus={() => setFocus(value => !value)}
+              onRegisterSeek={registerSeek}
+            />
+          ) : articleQuery.data ? (
+            <ArticleReader
+              item={item}
+              article={articleQuery.data}
+              readingSize={preferences.readingSize}
+              focus={focus}
+            />
+          ) : (
+            <div className="lib-cover overflow-hidden rounded-[var(--radius-card)] border border-line bg-paper">
+              <CoverArt seed={item.id} title={item.title} kind={item.kind} />
+            </div>
+          )}
+
+          {!focus && (
+            <>
+              <span className="mt-6 block text-[11px] font-semibold tracking-[2px] text-accent">
+                {item.platform === 'web' ? '网页' : item.platform.toUpperCase()} ·{' '}
+                {item.kind === 'video' ? '视频收藏' : item.kind === 'article' ? '文章收藏' : '链接收藏'}
+              </span>
+              <h1 className="mt-2 text-[26px] font-semibold leading-snug tracking-[-0.4px] text-ink">
+                {item.title}
+              </h1>
+              <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-muted">
+                <span>{item.author || '未知作者'}</span>
+                <span>收藏于 {item.created_at.slice(0, 10)}</span>
+                {item.collections.map(collection => (
+                  <span key={collection.id}>{collection.name}</span>
+                ))}
+              </div>
+
+              {item.tags.length > 0 && (
+                <div className="mt-4 flex flex-wrap gap-1.5">
+                  {item.tags.map(tag => (
+                    <span key={tag} className="rounded bg-[#f1f4ee] px-2 py-0.5 text-[10px] text-[#6b7a6b]">
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          <section className={focus ? 'mt-4 border-t border-line pt-3' : 'mt-7 border-y border-line py-4'}>
+            <div className="flex flex-wrap items-center gap-4">
+              <ArchiveBadge status={item.archive_status} />
+              <NoteBadge status={item.note_status} />
+              {item.source_url && (
+                <a
+                  href={item.source_url}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  className="lib-focus ml-auto inline-flex items-center gap-1.5 text-[11px] text-accent hover:underline"
+                >
+                  打开原链接
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+              )}
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-muted">
+              {ARCHIVE_HINT[item.archive_status] ?? ARCHIVE_HINT.none}
+            </p>
+            {['none', 'failed', 'canceled', 'missing'].includes(item.archive_status) &&
+              (item.kind === 'video' || item.kind === 'article') && (
+                <button
+                  type="button"
+                  onClick={() => archive.mutate()}
+                  disabled={archive.isPending}
+                  className="lib-focus mt-3 inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-accent px-3 py-1.5 text-[12px] font-medium text-white hover:bg-accent-strong disabled:opacity-60"
+                >
+                  <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                  {archive.isPending ? '正在排队…' : '归档到本地'}
+                </button>
+              )}
+          </section>
+
+          {item.kind === 'video' && item.archive_status !== 'ready' && (
+            <p className="mt-6 rounded-md bg-[#f0f4ec] px-4 py-3 text-[11px] leading-relaxed text-[#6f7d6a]">
+              本地播放会在完整归档通过校验后开放。在此之前这里不会显示一个无法播放的播放器。
+            </p>
+          )}
+        </main>
+
+        <aside className={focus ? 'hidden' : 'min-w-0'}>
+          {item.kind === 'video' && (
+            <div className="mb-6 max-h-[520px] rounded-[var(--radius-card)] border border-line bg-paper p-4">
+              <InsightPanel item={item} onSeek={seekTo} />
+            </div>
+          )}
+          <label htmlFor="personal-note" className="mb-1.5 block text-[12px] font-medium text-ink">
+            自己的想法
+          </label>
+          <textarea
+            id="personal-note"
+            value={note}
+            onChange={e => setNote(e.target.value)}
+            placeholder="哪一句触动了你？把自己的理解留在这里。"
+            className="lib-scroll min-h-[160px] w-full resize-y rounded-[var(--radius-control)] border border-line bg-paper p-3 text-[13px] leading-relaxed text-ink placeholder:text-[#a5b0a3]"
+          />
+          <button
+            type="button"
+            onClick={() => saveNote.mutate()}
+            disabled={saveNote.isPending}
+            className="lib-focus mt-2 w-full rounded-[var(--radius-control)] bg-accent px-3 py-2 text-[12px] font-medium text-white hover:bg-accent-strong disabled:opacity-60"
+          >
+            {saveNote.isPending ? '保存中…' : '保存想法'}
+          </button>
+        </aside>
+      </div>
+    </div>
+  )
+}

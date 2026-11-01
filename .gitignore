@@ -349,3 +349,6 @@ guangji_extension/extension/dist/
 **/.!*
 .DS_Store
 *~
+
+# Library archive worker scratch space
+/work/

@@ -8,7 +8,9 @@ import BackendInitDialog from '@/components/BackendInitDialog'
 import StartupBanner from '@/components/SystemDiagnostic/StartupBanner'
 import BackendHealthIndicator from '@/components/BackendHealth/BackendHealthIndicator'
 import Index from '@/pages/Index.tsx'
-import { HomePage } from './pages/HomePage/Home.tsx'
+import LibraryPage from '@/pages/LibraryPage'
+import ContentDetailPage from '@/pages/ContentDetailPage'
+import SettingsPage from '@/pages/SettingsPage'
 
 // 非首屏页面使用 React.lazy 按需加载
 const Onboarding = lazy(() => import('@/pages/Onboarding'))
@@ -71,8 +73,10 @@ function App() {
           <Routes>
             <Route path="/onboarding" element={<Onboarding />} />
             <Route path="/" element={<OnboardingGuard><Index /></OnboardingGuard>}>
-              <Route index element={<HomePage />} />
-              <Route path="settings" element={<SettingPage />}>
+              <Route index element={<LibraryPage />} />
+              <Route path="items/:id" element={<ContentDetailPage />} />
+              <Route path="settings" element={<SettingsPage />} />
+              <Route path="settings/system" element={<SettingPage />}>
                 <Route index element={<Navigate to="model" replace />} />
                 <Route path="model" element={<Model />}>
                   <Route path="new" element={<ProviderForm isCreate />} />

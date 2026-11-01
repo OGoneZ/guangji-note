@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>广记 · 个人内容收藏库｜交互原型</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="select.css">
+</head>
+<body>
+  <!-- 本地交互原型。所有内容、存储用量和媒体均为示例，不调用业务 API。
+       设计：档案索引的秩序 + 放映室的专注。石灰色画布、松绿色标记、编号式内容索引。
+       收藏、原文归档、AI 笔记互不绑定；实际文件未来存到 Python 后端所在电脑 / NAS。 -->
+  <div id="app"></div>
+  <dialog id="collect-dialog" aria-labelledby="collect-title">
+    <form id="collect-form">
+      <header class="dialog-head"><div><span class="eyebrow">保存有用的内容</span><h2 id="collect-title">收进你的收藏库</h2></div><button type="button" class="icon-btn close-dialog" aria-label="关闭收集弹窗" data-icon="close"></button></header>
+      <p class="muted">先收藏，再慢慢消化。笔记和本地归档可以之后补做。</p>
+      <label for="collect-url">内容链接</label><input id="collect-url" name="url" type="url" placeholder="粘贴视频或文章链接" required autocomplete="off">
+      <div id="url-error" class="error" aria-live="polite"></div>
+      <div class="form-row"><div><label for="collect-name">标题 <span class="muted">（可选）</span></label><input id="collect-name" name="title" placeholder="给这份收藏一个名字" maxlength="150"></div><div><label for="collect-folder">收藏夹</label><select id="collect-folder" name="folder"></select></div></div>
+      <label class="option"><input type="checkbox" name="archive" checked><span class="checkbox-mark" aria-hidden="true"></span><span><strong>保留本地副本</strong><small>视频保存完整媒体；文章保存正文与资源。目标：后端电脑 / NAS。</small></span><span class="option-icon" data-icon="archive"></span></label>
+      <label class="option"><input type="checkbox" name="summary"><span class="checkbox-mark" aria-hidden="true"></span><span><strong>同时生成 AI 笔记</strong><small>整理重点与章节。不影响原文收藏和归档。</small></span><span class="option-icon" data-icon="spark"></span></label>
+      <div class="notice">原型演示：不访问链接、不下载文件，也不调用 AI。新增内容只保存在此浏览器中。</div>
+      <footer class="dialog-footer"><button type="button" class="btn close-dialog">取消</button><button type="submit" class="btn primary" id="collect-submit">加入收藏库 <span data-icon="arrow"></span></button></footer>
+    </form>
+  </dialog>
+  <dialog id="folder-dialog" aria-labelledby="folder-title"><form id="folder-form"><header class="dialog-head"><h2 id="folder-title">新建收藏夹</h2><button type="button" class="icon-btn close-dialog" aria-label="关闭" data-icon="close"></button></header><label for="folder-name">收藏夹名称</label><input id="folder-name" maxlength="30" placeholder="例如：值得反复看的内容" required><div id="folder-error" class="error" aria-live="polite"></div><footer class="dialog-footer"><button type="button" class="btn close-dialog">取消</button><button type="submit" class="btn primary">创建收藏夹</button></footer></form></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+  <script src="select.js"></script>
+</body>
+</html>
