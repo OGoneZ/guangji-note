@@ -120,8 +120,18 @@ const api = async (p, init) => (await (await fetch(API + p, init)).json());
     false,
     '平台接口不得回显 Cookie',
   );
-  // Platform cookies are editable in place.
+  // Platform cookies + proxy are editable in place.
   await page.getByRole('button', { name: /^设置$|^更新$/ }).first().waitFor({ timeout: 15000 });
+  await page.getByLabel('代理地址').waitFor({ timeout: 15000 });
+  // Provider management and local model download live here too.
+  await page.getByText('管理已有提供商').waitFor({ timeout: 15000 });
+  await page.getByText('本地转写模型').waitFor({ timeout: 15000 });
+  await page.getByText('运行状态与关于').waitFor({ timeout: 15000 });
+  const legacyRoutes = await page.evaluate(async () => {
+    const res = await fetch('/api/settings/ai');
+    return res.ok;
+  });
+  assert.equal(legacyRoutes, true);
   await page.getByText(/条内容 · .*个文件/).waitFor({ timeout: 15000 });
   const archiveToggle = page.getByRole('checkbox').first();
   const initialPref = (await api('/library/preferences')).data.archive_on_collect;

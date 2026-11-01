@@ -82,11 +82,21 @@ def purge_work_root() -> int:
     return removed
 
 
+def archive_label() -> str:
+    """Human-readable, non-identifying label for the archive root.
+
+    The absolute path is private (it reveals the account and volume layout), so
+    the API only exposes the last two segments.
+    """
+    parts = [part for part in archive_root().parts if part not in ("/", "")]
+    return "/".join(parts[-2:]) if parts else "archive"
+
+
 def disk_usage() -> dict:
     root = archive_root()
     usage = shutil.disk_usage(root)
     return {
-        "archive_root": str(root),
+        "archive_label": archive_label(),
         "total_bytes": usage.total,
         "free_bytes": usage.free,
         "used_bytes": _tree_size(root),

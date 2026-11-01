@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, CheckSquare, LayoutGrid, List, Loader2, Plus, Search, SquareX } from 'lucide-react'
+import { ArrowRight, CheckSquare, LayoutGrid, List, Loader2, Menu, Plus, Search, SquareX } from 'lucide-react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import LibrarySelect from '@/components/library/LibrarySelect'
@@ -63,6 +63,7 @@ export default function LibraryPage() {
   const [selectionMode, setSelectionMode] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const online = useOnlineStatus()
+  const [navOpen, setNavOpen] = useState(false)
   const scrollRef = useRef<HTMLDivElement | null>(null)
 
   // Keep the input in sync when the URL changes (back/forward navigation).
@@ -202,6 +203,15 @@ export default function LibraryPage() {
 
   // Opening a card remembers where the user was, so "返回" can restore it.
   useEffect(() => {
+    if (!navOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNavOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [navOpen])
+
+  useEffect(() => {
     const target = new URLSearchParams(location.search).get('focus')
     if (!target) return
     const node = document.querySelector<HTMLElement>(`[data-item-id="${target}"] a`)
@@ -235,7 +245,8 @@ export default function LibraryPage() {
 
   return (
     <div className="flex h-screen bg-canvas text-ink">
-      <LibrarySidebar
+      <div className="hidden h-full md:flex">
+        <LibrarySidebar
         nav={nav}
         facets={facets}
         queueCounts={{
@@ -259,13 +270,59 @@ export default function LibraryPage() {
           setSelected([])
           setParams(nextParams, { replace: true })
         }}
-        onCreateCollection={async name => {
-          await collectionMutation.mutateAsync(name)
-        }}
-      />
+          onCreateCollection={async name => {
+            await collectionMutation.mutateAsync(name)
+          }}
+        />
+      </div>
+
+      {navOpen && (
+        <div className="fixed inset-0 z-40 md:hidden">
+          <button
+            type="button"
+            aria-label="关闭导航"
+            onClick={() => setNavOpen(false)}
+            className="absolute inset-0 bg-black/40"
+          />
+          <div className="absolute inset-y-0 left-0 flex bg-shell shadow-xl">
+            <LibrarySidebar
+              nav={nav}
+              facets={facets}
+              queueCounts={{
+                active: (jobsQuery.data ?? []).filter(job => ['queued', 'running', 'verifying'].includes(job.status)).length,
+                failed: (jobsQuery.data ?? []).filter(job => job.status === 'failed').length,
+              }}
+              onNavigate={next => {
+                setNavOpen(false)
+                const nextParams = new URLSearchParams()
+                if (next.type === 'collection') {
+                  nextParams.set('view', `collection:${next.id}`)
+                  nextParams.set('name', next.name)
+                } else if (next.type !== 'all') {
+                  nextParams.set('view', next.type)
+                }
+                setSelected([])
+                setParams(nextParams, { replace: true })
+              }}
+              onCreateCollection={async name => {
+                await collectionMutation.mutateAsync(name)
+                setNavOpen(false)
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-3 border-b border-line px-8 py-4">
+        <header className="flex items-center gap-2 border-b border-line px-4 py-3 md:gap-3 md:px-8 md:py-4">
+          <button
+            type="button"
+            onClick={() => setNavOpen(true)}
+            aria-label="打开导航"
+            className="lib-focus lib-tap grid h-11 w-11 shrink-0 place-items-center rounded-md text-ink-soft hover:bg-accent-soft md:hidden"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
           <div className="flex min-w-0 flex-1 items-center gap-2.5 text-muted">
             <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
             <input
@@ -425,7 +482,7 @@ export default function LibraryPage() {
                     </span>
                   </h2>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="lib-scroll flex w-full items-center gap-1.5 overflow-x-auto pb-1 md:w-auto md:flex-wrap md:overflow-visible">
                     <div className="flex gap-0.5" role="tablist" aria-label="内容类型">
                       {KIND_TABS.map(tab => (
                         <button

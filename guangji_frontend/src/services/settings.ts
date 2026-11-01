@@ -53,3 +53,46 @@ export const setPlatformCookie = (platform: string, cookie: string): Promise<Pla
 
 export const clearPlatformCookie = (platform: string): Promise<PlatformStatus> =>
   request.delete(`/settings/platforms/${platform}`, { suppressToast: true })
+
+export const updateProvider = (
+  providerId: string,
+  payload: { base_url?: string; api_key?: string; enabled?: boolean }
+): Promise<{ id: string; name: string; configured: boolean; models: string[] }> =>
+  request.patch(`/settings/providers/${providerId}`, payload, { suppressToast: true })
+
+export const addProviderModel = (
+  providerId: string,
+  modelName: string
+): Promise<{ provider_id: string; models: string[] }> =>
+  request.post(`/settings/providers/${providerId}/models`, { model_name: modelName }, { suppressToast: true })
+
+export interface ProxySettings {
+  enabled: boolean
+  url: string
+  effective: string
+}
+
+export const getProxy = (): Promise<ProxySettings> => request.get('/settings/proxy')
+
+export const saveProxy = (payload: { enabled: boolean; url: string }): Promise<ProxySettings> =>
+  request.put('/settings/proxy', payload, { suppressToast: true })
+
+export interface TranscriberModelRow {
+  model_size: string
+  downloaded: boolean
+  downloading: boolean
+  failed: boolean
+}
+
+export const getTranscriberModels = (): Promise<{ models: TranscriberModelRow[] }> =>
+  request.get('/settings/transcriber/models')
+
+export const downloadTranscriberModel = (
+  modelSize: string,
+  transcriberType: string
+): Promise<unknown> =>
+  request.post(
+    '/settings/transcriber/models/download',
+    { model_size: modelSize, transcriber_type: transcriberType },
+    { suppressToast: true }
+  )

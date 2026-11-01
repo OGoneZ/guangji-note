@@ -4,9 +4,13 @@ import { Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import LibrarySelect from '@/components/library/LibrarySelect'
 import {
+  addProviderModel,
   createProvider,
+  downloadTranscriberModel,
   getAiSettings,
+  getTranscriberModels,
   patchAiSettings,
+  updateProvider,
 } from '@/services/settings'
 import { updateTranscriberConfig } from '@/services/transcriber'
 
@@ -31,6 +35,47 @@ export default function AiSection() {
 
   const aiQuery = useQuery({ queryKey: ['settings', 'ai'], queryFn: getAiSettings })
   const ai = aiQuery.data
+  const [managing, setManaging] = useState('')
+  const [modelDraft, setModelDraft] = useState('')
+  const [keyDraft, setKeyDraft] = useState('')
+
+  const modelsQuery = useQuery({
+    queryKey: ['settings', 'transcriber-models'],
+    queryFn: getTranscriberModels,
+  })
+
+  const saveProvider = useMutation({
+    mutationFn: (providerId: string) =>
+      updateProvider(providerId, {
+        api_key: keyDraft.trim() || undefined,
+      }),
+    onSuccess: async () => {
+      toast.success('提供商已更新')
+      setManaging('')
+      setKeyDraft('')
+      invalidate()
+    },
+    onError: (err: { msg?: string }) => toast.error(err?.msg || '更新失败'),
+  })
+
+  const addModelMutation = useMutation({
+    mutationFn: (providerId: string) => addProviderModel(providerId, modelDraft.trim()),
+    onSuccess: async () => {
+      toast.success('模型已添加')
+      setModelDraft('')
+      invalidate()
+    },
+    onError: (err: { msg?: string }) => toast.error(err?.msg || '添加失败'),
+  })
+
+  const downloadModel = useMutation({
+    mutationFn: (size: string) => downloadTranscriberModel(size, ai?.transcriber.type ?? 'fast-whisper'),
+    onSuccess: () => {
+      toast.success('已开始下载模型')
+      queryClient.invalidateQueries({ queryKey: ['settings', 'transcriber-models'] })
+    },
+    onError: (err: { msg?: string }) => toast.error(err?.msg || '下载失败'),
+  })
 
   const invalidate = () => {
     queryClient.invalidateQueries({ queryKey: ['settings', 'ai'] })
@@ -184,6 +229,100 @@ export default function AiSection() {
           </div>
         </>
       )}
+
+      <div className="mt-4 border-t border-line pt-3">
+        <p className="mb-2 text-[12px] font-medium text-ink">管理已有提供商</p>
+        <ul className="flex flex-col divide-y divide-line">
+          {(ai?.providers ?? []).map(provider => (
+            <li key={provider.id} className="py-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[12px] text-ink">{provider.name}</span>
+                <span className={`text-[10px] ${provider.configured ? 'text-accent' : 'text-muted'}`}>
+                  {provider.configured ? '已配置密钥' : '未配置密钥'}
+                </span>
+                <span className="text-[10px] text-muted">{provider.models.length} 个模型</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManaging(managing === provider.id ? '' : provider.id)
+                    setKeyDraft('')
+                    setModelDraft('')
+                  }}
+                  aria-expanded={managing === provider.id}
+                  className="lib-focus lib-tap ml-auto rounded border border-line px-2 py-1 text-[11px] text-ink-soft hover:bg-accent-soft"
+                >
+                  {managing === provider.id ? '收起' : '编辑'}
+                </button>
+              </div>
+
+              {managing === provider.id && (
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  <input
+                    value={keyDraft}
+                    onChange={event => setKeyDraft(event.target.value)}
+                    placeholder="新的 API Key（留空不变）"
+                    type="password"
+                    aria-label={`${provider.name} API Key`}
+                    className="lib-focus rounded-[var(--radius-control)] border border-line bg-[#fafcf8] px-2.5 py-2 text-[12px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => saveProvider.mutate(provider.id)}
+                    disabled={saveProvider.isPending}
+                    className="lib-focus rounded-[var(--radius-control)] border border-line px-2.5 py-2 text-[12px] text-ink-soft disabled:opacity-50"
+                  >
+                    保存密钥
+                  </button>
+                  <input
+                    value={modelDraft}
+                    onChange={event => setModelDraft(event.target.value)}
+                    placeholder="添加模型名，例如 deepseek-chat"
+                    aria-label={`${provider.name} 模型名称`}
+                    className="lib-focus rounded-[var(--radius-control)] border border-line bg-[#fafcf8] px-2.5 py-2 text-[12px]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => addModelMutation.mutate(provider.id)}
+                    disabled={!modelDraft.trim() || addModelMutation.isPending}
+                    className="lib-focus rounded-[var(--radius-control)] border border-line px-2.5 py-2 text-[12px] text-ink-soft disabled:opacity-50"
+                  >
+                    添加模型
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div className="mt-4 border-t border-line pt-3">
+        <p className="mb-2 text-[12px] font-medium text-ink">本地转写模型</p>
+        <p className="mb-2 text-[11px] text-muted">使用本地 Whisper 时才需要下载；远程 ASR 不需要。</p>
+        <ul className="flex flex-wrap gap-2">
+          {(modelsQuery.data?.models ?? []).map(model => (
+            <li
+              key={model.model_size}
+              className="flex items-center gap-2 rounded border border-line px-2 py-1 text-[11px]"
+            >
+              <span className="tabular-nums text-ink">{model.model_size}</span>
+              <span className={model.downloaded ? 'text-accent' : 'text-muted'}>
+                {model.downloaded ? '已下载' : model.downloading ? '下载中' : '未下载'}
+              </span>
+              {!model.downloaded && (
+                <button
+                  type="button"
+                  onClick={() => downloadModel.mutate(model.model_size)}
+                  disabled={model.downloading || downloadModel.isPending}
+                  className="lib-focus rounded border border-line px-1.5 py-0.5 text-[10px] hover:bg-accent-soft disabled:opacity-50"
+                >
+                  下载
+                </button>
+              )}
+            </li>
+          ))}
+          {modelsQuery.isPending && <li className="text-[11px] text-muted">读取中…</li>}
+        </ul>
+      </div>
 
       <div className="mt-4 border-t border-line pt-3">
         {adding ? (

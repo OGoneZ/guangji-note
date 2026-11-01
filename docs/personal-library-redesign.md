@@ -502,6 +502,18 @@ P1 内部按三步交付：先设计系统与空库首页，再服务端收藏�
 
 小项：`original` 画质改用无上限（100000）而非 0 回退默认；文章问答改为按 `[§段落号]` 引用并映射到 block id，阅读室可跳转；新增 `/trash` 页面（列出、恢复、清空），并修复 `trash_purge` 漏提交事务。
 
+### 第五轮返工（第六次审计后）
+
+| 审计点 | 处理 | 证据 |
+| --- | --- | --- |
+| 390px 首页不可用 | 侧栏在 `md` 以下收起为抽屉（顶部菜单按钮 44px、Esc/遮罩关闭），工具栏可横向滚动，导航与操作按钮加 `lib-tap`（≥44px） | `scripts/library-e2e/mobile-check.cjs`：390×844 下无横向溢出、抽屉开合正常、按钮 ≥44px、文章页同样无溢出 |
+| 文章 block id 冲突 | 图片块与文本块改用同一个自增计数（此前 183 块只有 151 个唯一 id） | 重新归档真实文章后 183/183 唯一；新增 pytest 断言唯一性 |
+| 文章没有专注模式入口 | 详情页头部新增「专注模式」按钮（视频/文章通用），Esc 退出 | 390px 与桌面 E2E 均可点击并隐藏侧栏 |
+| 移动端没有目录入口 | 阅读室在 `lg` 以下提供「目录（N）」按钮，展开为段落列表并可跳转 | mobile E2E 点击目录 → 列表出现 |
+| 「返回焦点」是死代码 | 详情页返回时给列表 URL 追加 `focus=<itemId>`，列表按该参数聚焦对应卡片 | 代码路径 + 返回后 URL 断言 |
+| 存储接口暴露绝对路径 | `disk_usage()` 改为 `archive_label`（末两段，如 `guangji-note/archive`），不再返回绝对路径 | pytest 断言响应无 `archive_root`；真实响应为 `guangji-note/archive` |
+| 统一设置仍依赖旧路由 | 新设置页补齐：默认提供商/模型、转写引擎与本地模型下载、添加/更新提供商与模型、平台 Cookie、代理、运行状态与关于；随后删除 `pages/SettingPage/**`、`layouts/SettingLayout.tsx`、`components/Form/modelForm/**`、`components/Form/DownloaderForm/**` 与 `/settings/system/*` 路由 | 全仓库无 `settings/system` 引用；`tsc`/`lint`/`build` 通过；E2E 覆盖新设置区块 |
+
 ### 已知限制
 
 - 单用户、无鉴权；暴露到外网前必须加认证。

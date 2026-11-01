@@ -8,7 +8,9 @@ handing credentials back to the browser.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+import json
+
+from fastapi import APIRouter, BackgroundTasks, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -45,6 +47,26 @@ class ProviderCreateRequest(BaseModel):
 
 class CookieRequest(BaseModel):
     cookie: str = Field(default="", max_length=200_000)
+
+
+class ProviderUpdateRequest(BaseModel):
+    base_url: str | None = None
+    api_key: str | None = None
+    enabled: bool | None = None
+
+
+class ModelCreateRequest(BaseModel):
+    model_name: str = Field(min_length=1, max_length=120)
+
+
+class ProxyRequest(BaseModel):
+    enabled: bool
+    url: str = Field(default="", max_length=400)
+
+
+class TranscribeDownloadRequest(BaseModel):
+    model_size: str = Field(min_length=1, max_length=60)
+    transcriber_type: str = Field(default="fast-whisper", max_length=40)
 
 
 def _provider_models(db: Session, provider_id: str) -> list[str]:
@@ -178,3 +200,89 @@ def clear_platform_cookie(platform: str):
         return JSONResponse(status_code=404, content={"code": "platform_unsupported", "msg": "不支持的平台", "data": None})
     CookieConfigManager().set(platform, "")
     return R.success(data={"platform": platform, "configured": False}, msg="Cookie 已清除")
+
+
+@router.patch("/settings/providers/{provider_id}")
+def update_provider_settings(provider_id: str, body: ProviderUpdateRequest, db: Session = Depends(get_db)):
+    provider = db.query(Provider).filter(Provider.id == provider_id).first()
+    if provider is None:
+        return JSONResponse(status_code=404, content={"code": "provider_not_found", "msg": "提供商不存在", "data": None})
+    if body.base_url is not None:
+        if not body.base_url.startswith(("http://", "https://")):
+            return JSONResponse(status_code=400, content={"code": "invalid_base_url", "msg": "Base URL 需要是 http(s) 地址", "data": None})
+        provider.base_url = body.base_url.strip()
+    # An empty api_key means "leave unchanged": the value is never echoed back,
+    # so the client cannot round-trip it.
+    if body.api_key:
+        provider.api_key = body.api_key.strip()
+    if body.enabled is not None:
+        provider.enabled = 1 if body.enabled else 0
+    db.commit()
+    return R.success(data={
+        "id": provider.id,
+        "name": provider.name,
+        "configured": bool((provider.api_key or "").strip()),
+        "models": _provider_models(db, provider.id),
+    }, msg="提供商已更新")
+
+
+@router.post("/settings/providers/{provider_id}/models")
+def add_provider_model(provider_id: str, body: ModelCreateRequest, db: Session = Depends(get_db)):
+    provider = db.query(Provider).filter(Provider.id == provider_id).first()
+    if provider is None:
+        return JSONResponse(status_code=404, content={"code": "provider_not_found", "msg": "提供商不存在", "data": None})
+    name = body.model_name.strip()
+    if name not in _provider_models(db, provider_id):
+        db.add(Model(provider_id=provider_id, model_name=name))
+        db.commit()
+    return R.success(data={"provider_id": provider_id, "models": _provider_models(db, provider_id)}, msg="模型已添加")
+
+
+@router.get("/settings/proxy")
+def get_proxy_settings():
+    from app.services.proxy_config_manager import ProxyConfigManager
+
+    manager = ProxyConfigManager()
+    config = manager.get_config()
+    return R.success(data={"enabled": bool(config.get("enabled")), "url": config.get("url", ""),
+                           "effective": manager.get_proxy_url() or ""})
+
+
+@router.put("/settings/proxy")
+def set_proxy_settings(body: ProxyRequest):
+    from app.services.proxy_config_manager import ProxyConfigManager
+
+    if body.enabled and not body.url.strip():
+        return JSONResponse(status_code=400, content={"code": "proxy_url_required", "msg": "启用代理需要填写地址", "data": None})
+    manager = ProxyConfigManager()
+    config = manager.update_config(enabled=body.enabled, url=body.url.strip())
+    manager.apply_to_env()
+    return R.success(data={"enabled": bool(config.get("enabled")), "url": config.get("url", ""),
+                           "effective": manager.get_proxy_url() or ""}, msg="代理设置已保存")
+
+
+@router.get("/settings/transcriber/models")
+def transcriber_models():
+    from app.routers.config import WHISPER_MODEL_SIZES, _check_whisper_model_exists
+    from app.transcriber import model_download_state as dl_state
+
+    rows = []
+    for size in WHISPER_MODEL_SIZES:
+        try:
+            downloaded = _check_whisper_model_exists(size, "whisper")
+        except Exception:  # noqa: BLE001 - a missing model is simply "not downloaded"
+            downloaded = False
+        rows.append(dl_state.status_row(size, downloaded))
+    return R.success(data={"models": rows})
+
+
+@router.post("/settings/transcriber/models/download")
+def download_transcriber_model(body: TranscribeDownloadRequest, background: BackgroundTasks):
+    from app.routers import config as config_router
+    from app.routers.config import ModelDownloadRequest
+
+    result = config_router.download_transcriber_model(
+        ModelDownloadRequest(model_size=body.model_size, transcriber_type=body.transcriber_type),
+        background,
+    )
+    return result

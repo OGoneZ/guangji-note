@@ -313,6 +313,7 @@ def extract(html: str, base_url: str) -> Extracted:
                     push("paragraph", text)
 
     def register_image(node: Tag, caption: str = "") -> None:
+        nonlocal index
         if len(result.images) >= MAX_IMAGES:
             return
         src = node.get("data-src") or node.get("data-original") or node.get("src") or ""
@@ -321,8 +322,11 @@ def extract(html: str, base_url: str) -> Extracted:
             return
         slot = f"img{len(result.images) + 1}"
         result.images.append({"slot": slot, "url": absolute, "caption": caption, "alt": node.get("alt") or ""})
+        # Share the same counter as text blocks: two independent counters used to
+        # produce duplicate ids (b5 … b5), which broke anchors and highlights.
+        index += 1
         result.blocks.append(
-            {"id": f"b{len(result.blocks) + 1}", "type": "image", "slot": slot,
+            {"id": f"b{index}", "type": "image", "slot": slot,
              "text": caption or node.get("alt") or "", "src": ""}
         )
 

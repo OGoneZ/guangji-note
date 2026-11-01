@@ -203,6 +203,8 @@ def test_missing_file_is_reported_not_faked(client, item_id):
 
 def test_storage_endpoint_reports_archive_root(client):
     data = client.get("/api/library/storage").json()["data"]
-    assert data["archive_root"] == str(storage.archive_root())
+    # The absolute path is deliberately not exposed.
+    assert "archive_root" not in data
+    assert data["archive_label"].endswith(str(storage.archive_root().name))
     assert data["total_bytes"] > 0
     assert data["max_height"] > 0

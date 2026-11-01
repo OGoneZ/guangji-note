@@ -318,7 +318,7 @@ export default function CollectDialog({
               </span>
               {!hasAi && (
                 <Link
-                  to="/settings/system/model"
+                  to="/settings"
                   className="lib-focus mt-1 inline-block text-[10px] text-accent underline"
                 >
                   去配置模型

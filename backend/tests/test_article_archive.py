@@ -164,3 +164,9 @@ def test_resource_endpoint_serves_local_image(client):
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/jpeg"
     assert "immutable" in response.headers["cache-control"]
+
+
+def test_block_ids_are_unique_in_mixed_articles():
+    extracted = article_service.extract(ARTICLE_HTML, "https://example.com/posts/why")
+    ids = [block["id"] for block in extracted.blocks]
+    assert len(ids) == len(set(ids)), f"重复的 block id: {len(ids) - len(set(ids))} 个"

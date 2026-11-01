@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Cookie } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   clearPlatformCookie,
   getPlatforms,
+  getProxy,
+  saveProxy,
   setPlatformCookie,
 } from '@/services/settings'
 
@@ -21,6 +23,26 @@ export default function PlatformSection() {
   const [draft, setDraft] = useState('')
 
   const platformsQuery = useQuery({ queryKey: ['settings', 'platforms'], queryFn: getPlatforms })
+  const proxyQuery = useQuery({ queryKey: ['settings', 'proxy'], queryFn: getProxy })
+  const [proxyUrl, setProxyUrl] = useState('')
+  const [proxyEnabled, setProxyEnabled] = useState(false)
+  const [proxyReady, setProxyReady] = useState(false)
+
+  useEffect(() => {
+    if (!proxyQuery.data || proxyReady) return
+    setProxyUrl(proxyQuery.data.url)
+    setProxyEnabled(proxyQuery.data.enabled)
+    setProxyReady(true)
+  }, [proxyQuery.data, proxyReady])
+
+  const proxyMutation = useMutation({
+    mutationFn: () => saveProxy({ enabled: proxyEnabled, url: proxyUrl.trim() }),
+    onSuccess: () => {
+      toast.success('代理设置已保存')
+      queryClient.invalidateQueries({ queryKey: ['settings', 'proxy'] })
+    },
+    onError: (err: { msg?: string }) => toast.error(err?.msg || '保存失败'),
+  })
 
   const save = useMutation({
     mutationFn: (platform: string) => setPlatformCookie(platform, draft.trim()),
@@ -116,6 +138,40 @@ export default function PlatformSection() {
           )
         })}
       </ul>
+
+      <div className="mt-4 border-t border-line pt-3">
+        <p className="mb-1 text-[12px] font-medium text-ink">下载代理</p>
+        <p className="mb-2 text-[11px] text-muted">
+          仅影响后端下载原始内容，不影响收藏与阅读。当前生效：
+          {proxyQuery.data?.effective ? proxyQuery.data.effective : '未启用'}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-1.5 text-[11px] text-ink">
+            <input
+              type="checkbox"
+              checked={proxyEnabled}
+              onChange={event => setProxyEnabled(event.target.checked)}
+              className="h-4 w-4 accent-[var(--color-accent)]"
+            />
+            启用代理
+          </label>
+          <input
+            value={proxyUrl}
+            onChange={event => setProxyUrl(event.target.value)}
+            placeholder="http://127.0.0.1:7890"
+            aria-label="代理地址"
+            className="lib-focus min-w-[200px] flex-1 rounded-[var(--radius-control)] border border-line bg-[#fafcf8] px-2.5 py-1.5 text-[12px]"
+          />
+          <button
+            type="button"
+            onClick={() => proxyMutation.mutate()}
+            disabled={proxyMutation.isPending}
+            className="lib-focus rounded-[var(--radius-control)] border border-line px-3 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft disabled:opacity-50"
+          >
+            保存代理
+          </button>
+        </div>
+      </div>
     </section>
   )
 }

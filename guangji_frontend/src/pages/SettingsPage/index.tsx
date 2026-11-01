@@ -8,6 +8,7 @@ import { queryKeys } from '@/lib/queryClient'
 import { useViewPreferences } from '@/hooks/useViewPreferences'
 import AiSection from './components/AiSection'
 import PlatformSection from './components/PlatformSection'
+import StatusSection from './components/StatusSection'
 
 function gb(bytes: number | undefined): string {
   if (!bytes) return '—'
@@ -246,13 +247,7 @@ export default function SettingsPage() {
           </div>
         </section>
 
-        <p className="mt-6 text-center text-[11px] text-muted">
-          代理、下载器与提供商编辑仍保留在
-          <Link to="/settings/system/download" className="lib-focus mx-1 text-accent hover:underline">
-            高级设置
-          </Link>
-          中，后续会并入这里。
-        </p>
+        <StatusSection />
       </div>
     </div>
   )

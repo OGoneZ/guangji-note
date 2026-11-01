@@ -64,3 +64,10 @@
     aspect-ratio: 1.72;
   }
 }
+
+@media (max-width: 767px) {
+  /* Touch targets in the library shell must stay >= 44px. */
+  .lib-tap {
+    min-height: 44px;
+  }
+}

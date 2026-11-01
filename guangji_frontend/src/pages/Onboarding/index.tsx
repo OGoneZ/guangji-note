@@ -109,7 +109,7 @@ export default function Onboarding() {
             可以在设置里随时配置模型与转写引擎。
             <button
               type="button"
-              onClick={() => finish('/settings/system/model')}
+              onClick={() => finish('/settings')}
               className="lib-focus ml-1 text-accent hover:underline"
             >
               现在去配置

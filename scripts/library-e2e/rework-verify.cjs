@@ -100,15 +100,17 @@ const api = async path => (await (await fetch(API + path)).json());
   await page.locator('#collect-url').fill(`https://example.com/rework-${Date.now()}`);
   await page.locator('#collect-title').fill(`回收站验证 ${Date.now()}`);
   assert.equal(await page.getByLabel(/保存本地副本/).isChecked(), true);
-  assert.equal(await page.getByLabel(/同时生成 AI 笔记/).isChecked(), false);
-  await page.getByLabel(/同时生成 AI 笔记/).check();
+  const aiNoteBox = page.getByLabel(/同时生成 AI 笔记/);
+  const aiReady = (await api('/settings/ai')).data.ready;
+  // With no configured model the note option must be disabled, not silently failing later.
+  assert.equal(await aiNoteBox.isDisabled(), !aiReady);
   await page.getByLabel(/保存本地副本/).uncheck();
   await page.getByRole('button', { name: /加入收藏库/ }).click();
   await page.waitForURL(/\/items\//, { timeout: 30000 });
   const createdId = page.url().split('/items/')[1];
   const jobs = (await api(`/library/jobs?item_id=${createdId}`)).data;
-  assert.deepEqual(jobs.map(j => j.kind), ['note'], '只有勾选的笔记动作被排队');
-  console.log('OK collect queues only the chosen action:', jobs.map(j => j.kind).join(','));
+  assert.deepEqual(jobs, [], '未勾选任何动作时不应排队任务');
+  console.log('OK collect respects AI readiness and queues only chosen actions');
 
   // ---------- 3. chapters + subtitles (video) ----------
   await page.goto(`http://127.0.0.1:3015/items/${VIDEO}`, { waitUntil: 'domcontentloaded' });

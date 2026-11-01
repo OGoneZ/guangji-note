@@ -73,7 +73,7 @@ export default function LibrarySidebar({
               type="button"
               onClick={() => onNavigate({ type: entry.type } as LibraryNav)}
               aria-current={active ? 'page' : undefined}
-              className={`lib-focus flex min-h-[42px] items-center gap-3 rounded-lg px-3 text-left text-[13px] transition-colors ${
+              className={`lib-focus lib-tap flex min-h-[42px] items-center gap-3 rounded-lg px-3 text-left text-[13px] transition-colors ${
                 active ? 'bg-[#dde7dd] font-semibold text-[#28543f]' : 'text-[#5f6b62] hover:bg-[#e2e8df]'
               }`}
             >
@@ -150,7 +150,7 @@ export default function LibrarySidebar({
                 onNavigate({ type: 'collection', id: collection.id, name: collection.name })
               }
               aria-current={active ? 'page' : undefined}
-              className={`lib-focus flex min-h-[38px] items-center gap-3 rounded-lg px-3 text-left text-[12px] transition-colors ${
+              className={`lib-focus lib-tap flex min-h-[38px] items-center gap-3 rounded-lg px-3 text-left text-[12px] transition-colors ${
                 active ? 'bg-[#dde7dd] font-semibold text-[#28543f]' : 'text-[#5f6b62] hover:bg-[#e2e8df]'
               }`}
             >
@@ -170,7 +170,7 @@ export default function LibrarySidebar({
         <button
           type="button"
           onClick={() => navigate('/queue')}
-          className="lib-focus flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 text-[12px] text-[#5f6b62] hover:bg-[#e2e8df]"
+          className="lib-focus lib-tap flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 text-[12px] text-[#5f6b62] hover:bg-[#e2e8df]"
         >
           <ListChecks className="h-4 w-4" aria-hidden="true" />
           处理队列
@@ -187,7 +187,7 @@ export default function LibrarySidebar({
         <button
           type="button"
           onClick={() => navigate('/trash')}
-          className="lib-focus flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 text-[12px] text-[#5f6b62] hover:bg-[#e2e8df]"
+          className="lib-focus lib-tap flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 text-[12px] text-[#5f6b62] hover:bg-[#e2e8df]"
         >
           <Trash2 className="h-4 w-4" aria-hidden="true" />
           回收站
@@ -200,7 +200,7 @@ export default function LibrarySidebar({
         <button
           type="button"
           onClick={() => navigate('/settings')}
-          className="lib-focus flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 text-[12px] text-[#5f6b62] hover:bg-[#e2e8df]"
+          className="lib-focus lib-tap flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 text-[12px] text-[#5f6b62] hover:bg-[#e2e8df]"
         >
           <Settings className="h-4 w-4" aria-hidden="true" />
           设置与存储

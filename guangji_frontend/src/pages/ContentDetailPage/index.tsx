@@ -166,7 +166,14 @@ export default function ContentDetailPage() {
           onClick={() => {
             // Return to the exact list view the user came from (filters + scroll).
             const back = sessionStorage.getItem('guangji.library.back')
-            navigate(back && back.startsWith('/') ? back : '/')
+            if (back && back.startsWith('/')) {
+              // Mark the card so the list can restore keyboard focus.
+              const url = new URL(back, window.location.origin)
+              url.searchParams.set('focus', item.id)
+              navigate(`${url.pathname}${url.search}`)
+            } else {
+              navigate(`/?focus=${item.id}`)
+            }
           }}
           className="lib-focus inline-flex items-center gap-2 rounded-md px-2 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
         >
@@ -190,6 +197,14 @@ export default function ContentDetailPage() {
           >
             <Star className={`h-3.5 w-3.5 ${item.starred ? 'fill-[#e4c17e] text-[#b28d43]' : ''}`} />
             {item.starred ? '已星标' : '星标'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setFocus(value => !value)}
+            aria-pressed={focus}
+            className="lib-focus rounded-[var(--radius-control)] border border-line bg-paper px-3 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
+          >
+            {focus ? '退出专注' : '专注模式'}
           </button>
           <button
             type="button"

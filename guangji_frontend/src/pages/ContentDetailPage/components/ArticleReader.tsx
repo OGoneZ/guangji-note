@@ -68,6 +68,7 @@ function blockStyle(block: ArticleBlock, readingSize: 'normal' | 'large') {
 export default function ArticleReader({ item, article, readingSize, focus }: ArticleReaderProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [marking, setMarking] = useState(false)
+  const [tocOpen, setTocOpen] = useState(false)
   const restoringRef = useRef(false)
   const lastSavedRef = useRef<string>('')
 
@@ -300,6 +301,37 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
               <span>归档于 {article.archived_at.slice(0, 10)}</span>
             </div>
           </>
+        )}
+
+        {headings.length > 1 && (
+          <div className="mt-4 lg:hidden">
+            <button
+              type="button"
+              onClick={() => setTocOpen(value => !value)}
+              aria-expanded={tocOpen}
+              className="lib-focus lib-tap inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-paper px-3 py-1.5 text-[11px] text-ink-soft"
+            >
+              目录（{headings.length}）
+            </button>
+            {tocOpen && (
+              <ol className="mt-2 flex flex-col gap-1 rounded-md bg-accent-wash p-2">
+                {headings.map(heading => (
+                  <li key={heading.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        scrollToBlock(heading.id)
+                        setTocOpen(false)
+                      }}
+                      className="lib-focus w-full rounded px-1.5 py-1 text-left text-[12px] text-ink-soft"
+                    >
+                      {heading.text}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
         )}
 
         <div className="mt-4 flex flex-wrap items-center gap-3">
