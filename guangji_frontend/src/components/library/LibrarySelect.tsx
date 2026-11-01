@@ -1,5 +1,4 @@
 import type { ReactNode } from 'react'
-import { ChevronDown } from 'lucide-react'
 import {
   Select,
   SelectContent,
@@ -58,10 +57,6 @@ export default function LibrarySelect({
         ].join(' ')}
       >
         <SelectValue placeholder={placeholder} />
-        <ChevronDown
-          className="h-3.5 w-3.5 shrink-0 text-[#839080] transition-transform"
-          aria-hidden="true"
-        />
       </SelectTrigger>
       <SelectContent
         position="popper"
