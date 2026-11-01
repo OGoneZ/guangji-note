@@ -7,9 +7,32 @@ is stored as a link so the user's intent is preserved, with an explicit
 
 from dataclasses import dataclass
 import re
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 URL_IN_TEXT = re.compile(r"https?://[^\s<>\"')]+", re.I)
+TRACKING_PARAMS = {
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+    "spm", "spm_id_from", "vd_source", "share_source", "share_medium", "share_plat",
+    "from", "from_source", "fbclid", "gclid", "ref", "ref_src", "scene", "isappinstalled",
+}
+
+
+def canonical_web_url(url: str) -> str:
+    """Stable identity for a web page: no fragment, no tracking parameters.
+
+    Article ids are URL based, so two shares of the same post must collapse to
+    one canonical form instead of creating duplicates.
+    """
+    parsed = urlparse(url)
+    kept = [
+        (key, value)
+        for key, values in parse_qs(parsed.query, keep_blank_values=True).items()
+        if key.lower() not in TRACKING_PARAMS
+        for value in values
+    ]
+    query = urlencode(kept)
+    path = parsed.path or "/"
+    return urlunparse((parsed.scheme, parsed.netloc.lower(), path, "", query, ""))
 BVID = re.compile(r"BV[0-9A-Za-z]{10}(?![0-9A-Za-z])")
 
 VIDEO_HOSTS = {
@@ -97,7 +120,8 @@ def parse_link(text: str) -> ParsedLink:
     # be archived is decided by the article adapter, not by collection.
     path = parsed.path or "/"
     kind = "article" if path not in ("", "/") or query else "link"
-    return ParsedLink(kind, "web", None, raw.split("#")[0], raw)
+    canonical = canonical_web_url(raw)
+    return ParsedLink(kind, "web", None, canonical, raw)
 
 
 def _bilibili_from_bvid(bvid: str, page: str | None, raw: str) -> ParsedLink:

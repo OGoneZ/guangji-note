@@ -356,6 +356,12 @@ def _archive_article(job_id: str, item_id: str, url: str, platform: str, title: 
         if not (item.author or "").strip():
             item.author = (article.get("author") or "")[:200]
         item.reading_seconds = article["reading_seconds"]
+        if not (item.excerpt or "").strip():
+            first_paragraph = next(
+                (b.get("text") or "" for b in article["blocks"] if b.get("type") == "paragraph"),
+                "",
+            )
+            item.excerpt = first_paragraph.strip()[:180]
         item.body_text = " ".join(
             (block.get("text") or "").strip()
             for block in article["blocks"]

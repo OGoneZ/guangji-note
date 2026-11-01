@@ -303,7 +303,7 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
           </>
         )}
 
-        {headings.length > 1 && (
+        {!focus && headings.length > 1 && (
           <div className="mt-4 lg:hidden">
             <button
               type="button"
@@ -334,6 +334,7 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
           </div>
         )}
 
+        {!focus && (
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -348,8 +349,9 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
           </button>
           <span className="text-[11px] text-muted">{annotations.length} 处标记</span>
         </div>
+        )}
 
-        {annotations.length > 0 && (
+        {!focus && annotations.length > 0 && (
           <ol className="mt-3 flex flex-col gap-1.5 rounded-md bg-[#f0f4ec] p-3">
             {annotations.map(entry => (
               <li key={entry.id} className="flex items-start gap-2 text-[11px] leading-relaxed text-[#4c5c50]">

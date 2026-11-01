@@ -6,6 +6,7 @@ prose.
 """
 
 import io
+from datetime import datetime
 import mimetypes
 from pathlib import Path
 import os
@@ -95,6 +96,8 @@ class UpdateItemRequest(BaseModel):
 class ProgressRequest(BaseModel):
     position_seconds: float | None = Field(default=None, ge=0)
     anchor: dict[str, Any] | None = None
+    # Clients send the moment the event happened; the newest event wins.
+    event_time: datetime | None = None
 
 
 class PersonalNoteRequest(BaseModel):
@@ -243,7 +246,12 @@ def restore_item(item_id: str, db: Session = Depends(get_db)):
 @router.put("/library/items/{item_id}/progress")
 def save_progress(item_id: str, body: ProgressRequest, db: Session = Depends(get_db)):
     try:
-        data = lib.save_progress(db, item_id, position_seconds=body.position_seconds, anchor=body.anchor)
+        data = lib.save_progress(
+            db, item_id,
+            position_seconds=body.position_seconds,
+            anchor=body.anchor,
+            event_time=body.event_time,
+        )
         db.commit()
     except lib.LibraryError as err:
         db.rollback()

@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy import text
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -17,7 +18,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.db.engine import SessionLocal  # noqa: E402
-from app.db.models.library import Asset, LibraryItem, NoteVersion  # noqa: E402
+from app.db.models.library import Asset, ItemSource, LibraryItem, NoteVersion  # noqa: E402
 from app.services import (  # noqa: E402
     article_service,
     job_service,
@@ -552,3 +553,67 @@ def test_short_query_matches_article_body(client, monkeypatch):
     # Two characters go through the LIKE fallback, which must include the body.
     hits = client.get("/api/library/items", params={"q": "收藏"}).json()["data"]["items"]
     assert [i["id"] for i in hits] == [item_id]
+
+
+# --------------------------------------------------------------------------
+# 17. canonical URLs dedupe, and a second share appends a source
+# --------------------------------------------------------------------------
+
+def test_article_urls_dedupe_across_tracking_params(client):
+    first = client.post("/api/library/items", json={
+        "url": "https://example.com/posts/dedupe?utm_source=weibo#section",
+    }).json()["data"]
+    second = client.post("/api/library/items", json={
+        "url": "https://example.com/posts/dedupe?utm_medium=email",
+    }).json()["data"]
+
+    assert first["created"] is True
+    assert second["created"] is False, "只有跟踪参数不同应视为同一条内容"
+    assert second["item"]["id"] == first["item"]["id"]
+
+    with SessionLocal() as db:
+        rows = db.execute(
+            select(ItemSource).where(ItemSource.item_id == first["item"]["id"])
+        ).scalars().all()
+        urls = {row.source_url for row in rows}
+    assert len(urls) == 2, "第二次分享的链接应作为附加来源保留"
+
+
+# --------------------------------------------------------------------------
+# 18. progress: the newest explicit event wins
+# --------------------------------------------------------------------------
+
+def test_progress_ignores_older_event(client):
+    from datetime import datetime, timedelta, timezone
+
+    item_id = _item(client, "https://example.com/posts/progress-order", "进度顺序")
+    newer = datetime.now(timezone.utc)
+    older = newer - timedelta(minutes=5)
+
+    applied = client.put(f"/api/library/items/{item_id}/progress", json={
+        "position_seconds": 120, "event_time": newer.isoformat(),
+    }).json()["data"]
+    assert applied["applied"] is True and applied["position_seconds"] == 120
+
+    stale = client.put(f"/api/library/items/{item_id}/progress", json={
+        "position_seconds": 30, "event_time": older.isoformat(),
+    }).json()["data"]
+    assert stale["applied"] is False, "较旧的事件不应覆盖较新的进度"
+    assert stale["position_seconds"] == 120
+
+
+# --------------------------------------------------------------------------
+# 19. image downloads re-validate every redirect hop
+# --------------------------------------------------------------------------
+
+def test_image_redirect_to_private_host_is_rejected(monkeypatch):
+    class Redirect:
+        status_code = 302
+        headers = {"location": "http://127.0.0.1/internal.png"}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(article_service.requests, "get", lambda *a, **k: Redirect())
+    with pytest.raises(article_service.ArticleError):
+        article_service._open_public("https://example.com/public.png")

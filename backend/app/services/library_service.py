@@ -246,6 +246,19 @@ def create_item(
 
     existing = _find_existing(db, parsed)
     if existing is not None:
+        # The same content reached us through another URL: keep the new source
+        # so later archiving can pick whichever link still works.
+        already = db.execute(
+            select(ItemSource).where(
+                ItemSource.item_id == existing.id, ItemSource.source_url == parsed.original_url
+            )
+        ).scalar_one_or_none()
+        if already is None:
+            db.add(ItemSource(
+                item_id=existing.id, platform=parsed.platform, source_id=None,
+                source_url=parsed.original_url, is_primary=False,
+            ))
+            db.flush()
         if existing.trashed_at is not None:
             existing.trashed_at = None
             existing.revision += 1
@@ -329,12 +342,24 @@ def save_progress(
     *,
     position_seconds: float | None = None,
     anchor: dict | None = None,
+    event_time: datetime | None = None,
 ) -> dict:
     item = get_item(db, item_id)
+    if event_time is not None and event_time.tzinfo is not None:
+        # The schema stores naive UTC; normalise before comparing or saving.
+        event_time = event_time.astimezone(timezone.utc).replace(tzinfo=None)
     record = db.get(ItemProgress, item_id)
     if record is None:
         record = ItemProgress(item_id=item_id)
         db.add(record)
+    elif event_time is not None and record.updated_at is not None:
+        # Two devices may both report progress; the later explicit event wins so
+        # an older tab cannot rewind the position.
+        if event_time < record.updated_at:
+            return {"item_id": item_id, "applied": False,
+                    "position_seconds": record.position_seconds,
+                    "anchor": json.loads(record.anchor or "{}"),
+                    "updated_at": iso(record.updated_at)}
     if position_seconds is not None:
         value = max(0.0, float(position_seconds))
         if item.duration_seconds:
@@ -342,10 +367,10 @@ def save_progress(
         record.position_seconds = value
     if anchor is not None:
         record.anchor = json.dumps(anchor, ensure_ascii=False)[:4000]
-    record.updated_at = utcnow()
+    record.updated_at = event_time or utcnow()
     db.flush()
-    return {"item_id": item_id, "position_seconds": record.position_seconds,
-            "anchor": json.loads(record.anchor), "updated_at": iso(record.updated_at)}
+    return {"item_id": item_id, "applied": True, "position_seconds": record.position_seconds,
+            "anchor": json.loads(record.anchor or "{}"), "updated_at": iso(record.updated_at)}
 
 
 def save_personal_note(db: Session, item_id: str, content: str) -> dict:

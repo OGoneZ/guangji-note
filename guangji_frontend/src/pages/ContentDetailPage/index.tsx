@@ -354,7 +354,8 @@ export default function ContentDetailPage() {
             </>
           )}
 
-          <section className={focus ? 'mt-4 border-t border-line pt-3' : 'mt-7 border-y border-line py-4'}>
+          {!focus && (
+          <section className="mt-7 border-y border-line py-4">
             <div className="flex flex-wrap items-center gap-4">
               <ArchiveBadge status={item.archive_status} />
               <NoteBadge status={item.note_status} />
@@ -427,6 +428,7 @@ export default function ContentDetailPage() {
             </div>
             )}
           </section>
+          )}
 
           {item.kind === 'video' && item.archive_status !== 'ready' && (
             <p className="mt-6 rounded-md bg-[#f0f4ec] px-4 py-3 text-[11px] leading-relaxed text-[#6f7d6a]">

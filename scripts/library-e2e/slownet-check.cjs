@@ -44,6 +44,16 @@ const assert = require('node:assert/strict');
   assert.equal(await page.locator('aside').evaluateAll(n => n.filter(x => x.getBoundingClientRect().width > 0).length), 0);
   console.log('OK focus mode only keeps player + exit');
 
+  // Article focus mode hides its own chrome too.
+  await page.goto('http://127.0.0.1:3015/items/d9f3b4bc8f0f469fa50155d42ca88d63', { waitUntil: 'domcontentloaded' });
+  await page.locator('[data-block]').first().waitFor({ timeout: 30000 });
+  await page.getByRole('button', { name: '专注模式' }).click();
+  await page.waitForTimeout(600);
+  assert.equal(await page.getByRole('button', { name: /标记重点/ }).count(), 0, '文章专注模式不应保留标记工具');
+  assert.equal(await page.getByRole('button', { name: /目录（/ }).count(), 0, '文章专注模式不应保留目录按钮');
+  await page.keyboard.press('Escape');
+  console.log('OK article focus hides marking + TOC chrome');
+
   // Storage shows a value, not undefined.
   await page.goto('http://127.0.0.1:3015/settings', { waitUntil: 'domcontentloaded' });
   await page.getByRole('heading', { name: '存储与安全' }).waitFor({ timeout: 20000 });

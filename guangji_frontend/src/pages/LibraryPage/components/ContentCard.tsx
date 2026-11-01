@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { Check, Star } from 'lucide-react'
 import type { ContentItem } from '@/types/library'
 import CoverArt from './CoverArt'
+import { apiUrl } from '@/lib/apiUrl'
 import { ArchiveBadge, NoteBadge } from './StatusBadge'
 
 function formatDuration(item: ContentItem): string {
@@ -96,7 +97,16 @@ export default function ContentCard({
               isList ? 'w-[180px] shrink-0' : 'lib-cover w-full'
             }`}
           >
-            <CoverArt seed={item.id} title={item.title} kind={item.kind} />
+            {item.cover_asset_id ? (
+              <img
+                src={apiUrl(`/api/library/assets/${item.cover_asset_id}`)}
+                alt=""
+                loading="lazy"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <CoverArt seed={item.id} title={item.title} kind={item.kind} />
+            )}
             <span className="absolute left-2.5 top-2.5 rounded bg-white/90 px-1.5 py-0.5 text-[10px] text-ink-soft">
               {PLATFORM_LABEL[item.platform] ?? item.platform ?? '链接'}
             </span>
@@ -118,6 +128,12 @@ export default function ContentCard({
                 </>
               )}
             </div>
+
+            {item.excerpt && (
+              <p className={`mt-1.5 text-[11px] leading-relaxed text-muted ${isList ? 'line-clamp-2' : 'line-clamp-1'}`}>
+                {item.excerpt}
+              </p>
+            )}
 
             {item.tags.length > 0 && (
               <div className="mt-3 flex flex-wrap gap-1.5">

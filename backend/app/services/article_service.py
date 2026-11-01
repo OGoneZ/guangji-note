@@ -342,6 +342,33 @@ def extract(html: str, base_url: str) -> Extracted:
     return result
 
 
+def _open_public(url: str, headers: dict | None = None):
+    """GET with redirects followed manually, re-validating every hop.
+
+    ``requests`` would follow redirects internally, which lets a public URL
+    bounce to an internal address; each hop is checked here instead.
+    """
+    current = url
+    for _ in range(MAX_REDIRECTS + 1):
+        _assert_public_host(current)
+        response = requests.get(
+            current,
+            timeout=(5, 20),
+            stream=True,
+            allow_redirects=False,
+            headers={"User-Agent": USER_AGENT, **(headers or {})},
+        )
+        if response.status_code in (301, 302, 303, 307, 308):
+            location = response.headers.get("location")
+            response.close()
+            if not location:
+                raise ArticleError("fetch_failed", "图片重定向缺少目标地址")
+            current = urljoin(current, location)
+            continue
+        return response
+    raise ArticleError("too_many_redirects", "图片重定向次数过多")
+
+
 def download_images(images: list[dict], item_id: str) -> dict[str, str]:
     """Save images next to the article; return slot → served path."""
     folder = storage.item_dir(item_id) / "article" / "resources"
@@ -351,20 +378,14 @@ def download_images(images: list[dict], item_id: str) -> dict[str, str]:
     for image in images:
         url = image["url"]
         try:
-            _assert_public_host(url)
-            response = requests.get(
-                url,
-                timeout=(5, 20),
-                stream=True,
-                allow_redirects=True,
-                headers={"User-Agent": USER_AGENT, "Referer": image.get("referer", "")},
-            )
+            response = _open_public(url, headers={"Referer": image.get("referer", "")})
         except (requests.RequestException, ArticleError) as exc:
             logger.info(f"skip image {url[:80]}: {exc}")
             continue
 
-        if response.status_code >= 400:
-            response.close()
+        if response is None or response.status_code >= 400:
+            if response is not None:
+                response.close()
             continue
 
         content_type = (response.headers.get("content-type") or "").split(";")[0].strip().lower()

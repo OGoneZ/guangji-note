@@ -535,6 +535,17 @@ P1 内部按三步交付：先设计系统与空库首页，再服务端收藏�
 | 专注模式仍保留返回与导出 | 专注时隐藏「返回收藏库」与整个导出行，只留「退出专注（Esc）」 | slownet-check 断言 header 不含返回/稍后看/星标/删除，且页面无导出链接 |
 | 仅链接条目提供必然失败的归档按钮 | `kind=link` 不再渲染归档按钮，改为说明「只保存了链接，仍可保留」 | slownet-check 断言「这篇文章目前只有链接」且无「归档正文」按钮 |
 
+### 第八轮返工（第九次审计后）
+
+| 审计点 | 处理 | 证据 |
+| --- | --- | --- |
+| 设计 token 未进入构建产物 | `@theme` 调色板移入 `index.css` 末尾（位于旧 shadcn `@theme` 之后，赢得级联），`library.css` 只留布局层 | 构建产物含 `--color-accent:#35745d` 与 `.text-ink/.bg-canvas/.bg-paper/.border-line/.bg-accent`；token-check 实测主按钮背景 `rgb(53,116,93)`、搜索文字 `rgb(37,53,46)` |
+| 卡片不使用真实封面 / 摘要 | 卡片优先渲染 `cover_asset_id` 对应的海报资产，否则回退生成封面；文章归档写入 `excerpt` 并在卡片展示 | token-check 断言卡片有真实图片与摘要行；真实库 2 篇文章摘要已回填 |
+| 文章图片下载未逐跳校验 | 新增 `_open_public()`：手动跟随重定向并对每一跳调用 `_assert_public_host`，`download_images` 改用它 | pytest：重定向到 `127.0.0.1` 会抛 `ArticleError` |
+| 专注模式仍有其它操作 | 视频专注隐藏归档状态区与「打开原链接」；文章专注隐藏「标记重点」、目录与高亮列表 | slownet-check 断言视频专注无归档区/导出，文章专注无标记工具与目录 |
+| 进度缺少事件时间 | `PUT /progress` 接受 `event_time`（ISO），较旧事件被忽略并返回 `applied:false` | pytest：先写新事件再写旧事件，位置保持 120 |
+| 文章 URL 未规范化、重复不追加来源 | `canonical_web_url()` 去掉 fragment 与跟踪参数（utm_*/spm/vd_source 等）；命中重复时追加一条 `item_sources` | pytest：两次不同跟踪参数得到同一 item，且来源数 2 |
+
 ### 已知限制
 
 - 单用户、无鉴权；暴露到外网前必须加认证。
