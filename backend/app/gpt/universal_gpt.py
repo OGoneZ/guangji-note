@@ -39,7 +39,8 @@ class UniversalGPT(GPT):
         if not with_time:
             return "\n".join(seg.text.strip() for seg in segments)
         return "\n".join(
-            f"{self._format_time(seg.start)} - {seg.text.strip()}"
+            f"{self._format_time(seg.start)} - "
+            f"{'发言者 ' + seg.speaker + '：' if seg.speaker else ''}{seg.text.strip()}"
             for seg in segments
         )
 
@@ -125,7 +126,8 @@ class UniversalGPT(GPT):
                 {
                     "start": getattr(seg, "start", None),
                     "end": getattr(seg, "end", None),
-                    "text": getattr(seg, "text", "")
+                    "text": getattr(seg, "text", ""),
+                    **({"speaker": seg.speaker} if getattr(seg, "speaker", None) else {}),
                 }
                 for seg in source.segment
             ],

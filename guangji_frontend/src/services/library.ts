@@ -130,9 +130,12 @@ export interface TranscriptSegment {
   start: number
   end: number
   text: string
+  speaker?: string
+  speaker_name?: string
 }
 
 export interface TranscriptPayload {
+  revision: string
   item_id: string
   language: string
   source: string
@@ -170,8 +173,19 @@ export interface AskResult {
 export const getTranscript = (id: string): Promise<TranscriptPayload> =>
   request.get(`/library/items/${id}/transcript`, { suppressToast: true })
 
-export const startTranscript = (id: string) =>
-  request.post(`/library/items/${id}/transcript`, undefined, { suppressToast: true })
+export const renameTranscriptSpeaker = (id: string, speaker: string, name: string, revision: string): Promise<TranscriptPayload> =>
+  request.patch(
+    `/library/items/${id}/transcript/speakers/${encodeURIComponent(speaker)}`,
+    { name, revision },
+    { suppressToast: true }
+  )
+
+export const startTranscript = (id: string, numSpeakers?: number) =>
+  request.post(
+    `/library/items/${id}/transcript${numSpeakers ? `?num_speakers=${numSpeakers}` : ''}`,
+    undefined,
+    { suppressToast: true }
+  )
 
 export const listNotes = (id: string): Promise<NoteVersionSummary[]> =>
   request.get(`/library/items/${id}/notes`, { suppressToast: true })

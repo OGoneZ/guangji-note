@@ -12,6 +12,8 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
+from sqlalchemy import update
+
 from app.db.models.library import LibraryItem, Transcript, utcnow
 from app.services.constant import SUPPORT_PLATFORM_MAP
 from app.services.transcriber_config_manager import TranscriberConfigManager
@@ -81,14 +83,17 @@ def _segments_payload(segments) -> list[dict]:
         end = float(getattr(segment, "end", start) or start)
         text = (getattr(segment, "text", "") or "").strip()
         if text:
-            payload.append({"start": start, "end": end, "text": text})
+            entry = {"start": start, "end": end, "text": text}
+            if speaker := getattr(segment, "speaker", None):
+                entry["speaker"] = speaker
+            payload.append(entry)
     return payload
 
 
-def transcribe(item: LibraryItem, platform: str, url: str) -> dict:
+def transcribe(item: LibraryItem, platform: str, url: str, *, num_speakers: int | None = None) -> dict:
     """Blocking: subtitles → ASR. Returns the transcript payload to persist."""
     report("checking_subtitles", message="正在检查平台字幕，优先使用现成字幕")
-    subtitle = platform_subtitles(platform, url)
+    subtitle = platform_subtitles(platform, url) if num_speakers is None else None
     if subtitle is not None:
         report("saving_transcript", message="已取得平台字幕，正在保存逐字稿")
         segments = _segments_payload(subtitle.segments)
@@ -122,7 +127,10 @@ def transcribe(item: LibraryItem, platform: str, url: str) -> dict:
             )
             report("transcribing", message="正在进行语音识别")
             if isinstance(transcriber, RemoteASRTranscriber):
-                result = transcriber.transcript(str(audio), cache_dir=storage.item_dir(item.id) / "transcript_parts")
+                options = {"num_speakers": num_speakers} if num_speakers is not None else {}
+                result = transcriber.transcript(
+                    str(audio), cache_dir=storage.item_dir(item.id) / "transcript_parts", **options,
+                )
             else:
                 result = transcriber.transcript(str(audio))
     except TranscriptError:
@@ -181,6 +189,31 @@ def persist(db, item_id: str, payload: dict) -> Transcript:
     return record
 
 
+def rename_speaker(db, item_id: str, speaker: str, name: str, revision: str) -> bool:
+    record = db.get(Transcript, item_id)
+    if record is None or record.created_at.isoformat() != revision:
+        return False
+    original = record.segments
+    try:
+        segments = json.loads(original)
+    except ValueError:
+        return False
+    matching = [segment for segment in segments if segment.get("speaker") == speaker]
+    if not matching:
+        return False
+    for segment in matching:
+        if name:
+            segment["speaker_name"] = name
+        else:
+            segment.pop("speaker_name", None)
+    return db.execute(
+        update(Transcript).where(
+            Transcript.item_id == item_id, Transcript.created_at == record.created_at,
+            Transcript.segments == original,
+        ).values(segments=json.dumps(segments, ensure_ascii=False))
+    ).rowcount == 1
+
+
 def load(db, item_id: str) -> dict | None:
     record = db.get(Transcript, item_id)
     if record is None:
@@ -191,6 +224,7 @@ def load(db, item_id: str) -> dict | None:
         segments = []
     return {
         "item_id": item_id,
+        "revision": record.created_at.isoformat(),
         "language": record.language,
         "source": record.source,
         "timestamps_trusted": bool(record.timestamps_trusted),

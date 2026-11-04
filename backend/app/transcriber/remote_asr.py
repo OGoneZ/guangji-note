@@ -8,7 +8,7 @@ import subprocess
 import time
 from tempfile import TemporaryDirectory
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import ffmpeg
 import httpx
@@ -16,6 +16,9 @@ import httpx
 from app.models.transcriber_model import TranscriptResult, TranscriptSegment
 from app.transcriber.base import Transcriber
 from app.services.processing_progress import report
+from app.utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 
 def _service_interrupted(exc: httpx.HTTPError) -> bool:
@@ -23,6 +26,38 @@ def _service_interrupted(exc: httpx.HTTPError) -> bool:
         return exc.response.status_code in (502, 503)
     return isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout,
                             httpx.ReadError, httpx.RemoteProtocolError))
+
+
+def _speaker_labels(segments, turns, duration):
+    validated = []
+    last_end = 0.0
+    for turn in turns:
+        start, end = float(turn["start"]), float(turn["end"])
+        speaker = turn["speaker"]
+        if not last_end <= start < end <= duration + 0.25 or not (
+            isinstance(speaker, str) and speaker.startswith("S") and speaker[1:].isascii()
+            and speaker[1:].isdigit() and len(speaker) <= 4
+        ):
+            raise ValueError("Invalid speaker turn")
+        validated.append((start, end, speaker))
+        last_end = end
+
+    labels = []
+    cursor = 0
+    for segment in segments:
+        while cursor < len(validated) and validated[cursor][1] <= segment.start:
+            cursor += 1
+        overlap = {}
+        for index in range(cursor, len(validated)):
+            start, end, speaker = validated[index]
+            if start >= segment.end:
+                break
+            seconds = min(end, segment.end) - max(start, segment.start)
+            if seconds > 0:
+                overlap[speaker] = overlap.get(speaker, 0) + seconds
+        best = max(overlap, key=overlap.get, default=None)
+        labels.append(best if best and overlap[best] >= 0.65 * (segment.end - segment.start) else None)
+    return labels
 
 
 class RemoteASRTranscriber(Transcriber):
@@ -121,7 +156,37 @@ class RemoteASRTranscriber(Transcriber):
             raise ValueError("无法准备分段音频，请检查本地 FFmpeg")
         return target
 
-    def transcript(self, file_path, *, cache_dir=None):
+    def _label_speakers(self, audio, segments, duration, folder, num_speakers):
+        setting = os.getenv("REMOTE_ASR_DIARIZATION", "false").lower()
+        if setting != "true" or not segments or duration > 3600:
+            return
+        base = urlsplit(self.url)
+        endpoint = urlunsplit((base.scheme, base.netloc, "/v1/audio/diarizations", "", ""))
+        report("diarizing", message="正在区分发言者")
+        headers = {}
+        if token := os.getenv("REMOTE_ASR_API_KEY"):
+            headers["Authorization"] = "Bearer " + token
+        try:
+            encoded = self._audio_part(audio, folder / "speakers.mp3", 0, duration)
+            with encoded.open("rb") as handle:
+                response = httpx.post(
+                    endpoint, headers=headers, files={"file": (encoded.name, handle, "audio/mpeg")},
+                    data={"num_speakers": str(num_speakers)} if num_speakers is not None else None,
+                    trust_env=self.trust_env, timeout=httpx.Timeout(180, connect=10),
+                )
+                response.raise_for_status()
+            turns = response.json()["segments"]
+            if not isinstance(turns, list):
+                raise ValueError("Invalid speaker turns")
+            labels = _speaker_labels(segments, turns, duration)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as exc:
+            logger.warning("Speaker analysis unavailable (%s); keeping the transcript", type(exc).__name__)
+            report("transcribing", message="说话人分析暂不可用，已保留逐字稿")
+            return
+        for segment, speaker in zip(segments, labels):
+            segment.speaker = speaker
+
+    def transcript(self, file_path, *, cache_dir=None, num_speakers=None):
         audio = Path(file_path)
         duration = float(ffmpeg.probe(str(audio))["format"]["duration"])
         if not math.isfinite(duration) or duration <= 0:
@@ -216,11 +281,14 @@ class RemoteASRTranscriber(Transcriber):
                     report("preparing_audio", message="正在准备压缩音频分段")
                     recognize(offset, length)
                     offset += length
-        trusted = all(result.raw["_guangji"]["timestamps_available"] for result in results)
+            trusted = all(result.raw["_guangji"]["timestamps_available"] for result in results)
+            segments = [segment for result in results for segment in result.segments]
+            if trusted:
+                self._label_speakers(audio, segments, duration, folder, num_speakers)
         return TranscriptResult(
             language=next((result.language for result in results if result.language), None),
             full_text="\n".join(result.full_text for result in results),
-            segments=[segment for result in results for segment in result.segments],
+            segments=segments,
             raw={"_guangji": {"source": "remote-asr", "timestamps_available": trusted,
                               "normalize_numbers": False, "chunks": len(results),
                               "alignment_failed": self.timestamps and not trusted}},

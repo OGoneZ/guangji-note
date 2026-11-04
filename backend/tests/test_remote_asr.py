@@ -74,6 +74,7 @@ def test_upload_uses_configured_endpoint_and_normalizes_response(tmp_path, monke
 
 def test_long_audio_is_split_and_offsets_are_global(tmp_path, monkeypatch):
     monkeypatch.setenv('REMOTE_ASR_CHUNK_SECONDS', '300')
+    monkeypatch.setenv('REMOTE_ASR_DIARIZATION', 'false')
     from app.transcriber import remote_asr
     from app.services.processing_progress import reporting
     audio = tmp_path / 'long.wav'
@@ -247,3 +248,48 @@ def test_explicit_unavailable_timestamps_discard_untrusted_segments():
     }, duration=10)
     assert _meta(result)['timestamps_available'] is False
     assert [(s.start, s.end, s.text) for s in result.segments] == [(0, 10, '完整文本')]
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_speakers_use_whole_audio_across_asr_chunks(tmp_path, monkeypatch, unavailable):
+    from app.transcriber import remote_asr
+
+    monkeypatch.setenv("REMOTE_ASR_CHUNK_SECONDS", "60")
+    monkeypatch.setenv("REMOTE_ASR_TIMESTAMPS", "true")
+    monkeypatch.setenv("REMOTE_ASR_DIARIZATION", "true")
+    monkeypatch.setattr(remote_asr.ffmpeg, "probe", lambda _: {"format": {"duration": "120"}})
+    adapter = RemoteASRTranscriber(url="https://asr.example/v1/audio/transcriptions/temp")
+    audio = tmp_path / "interview.wav"
+    audio.write_bytes(b"audio")
+    encodes = []
+
+    def encode(source, target, offset, duration):
+        encodes.append((offset, duration))
+        target.write_bytes(b"encoded")
+        return target
+
+    def post(url, **kwargs):
+        assert url == "https://asr.example/v1/audio/diarizations"
+        assert kwargs["files"]["file"][1].read() == b"encoded"
+        assert kwargs["data"] == {"num_speakers": "2"}
+        if unavailable:
+            raise httpx.ConnectError("offline")
+        request = httpx.Request("POST", url)
+        return httpx.Response(200, request=request, json={"segments": [
+            {"start": 0, "end": 3, "speaker": "S1"},
+            {"start": 3, "end": 60, "speaker": "S2"},
+            {"start": 60, "end": 120, "speaker": "S1"},
+        ]})
+
+    monkeypatch.setattr(adapter, "_audio_part", encode)
+    monkeypatch.setattr(adapter, "_upload", lambda _: {"text": "甲乙", "segments": [
+        {"start": 1, "end": 2, "text": "甲"}, {"start": 2, "end": 4, "text": "乙"},
+    ]})
+    monkeypatch.setattr(remote_asr.httpx, "post", post)
+    result = adapter.transcript(audio, num_speakers=2)
+    assert encodes == [(0, 60), (60, 60), (0, 120)]
+    assert [s.speaker for s in result.segments] == (
+        [None] * 4 if unavailable else ["S1", None, "S1", "S1"]
+    )
+    assert [s.start for s in result.segments] == [1, 2, 61, 62]
+    assert result.full_text == "甲乙\n甲乙"

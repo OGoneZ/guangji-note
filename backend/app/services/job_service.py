@@ -129,14 +129,14 @@ def _is_xhs(db: Session, item_id: str) -> bool:
     ).limit(1)).scalar_one_or_none() is not None
 
 
-def enqueue_transcript(db: Session, item_id: str) -> tuple[Job, bool]:
+def enqueue_transcript(db: Session, item_id: str, *, num_speakers: int | None = None) -> tuple[Job, bool]:
     item = db.get(LibraryItem, item_id)
     if item is None:
         raise ValueError("item_not_found")
     existing = active_job(db, item_id, "transcript")
     if existing is not None:
         return existing, False
-    payload = {}
+    payload = {"num_speakers": num_speakers} if num_speakers is not None else {}
     if _is_xhs(db, item_id) and item.archive_status != "ready":
         archive, _ = enqueue_archive(db, item_id)
         payload["depends_on"] = [archive.id]
@@ -890,6 +890,7 @@ def _execute_transcript(job_id: str) -> None:
         platform = source.platform if source else ""
         url = (source.source_url if source else item.canonical_url) or item.canonical_url
         item_id = item.id
+        num_speakers = json.loads(job.payload or "{}").get("num_speakers")
         cancel = bool(job.cancel_requested)
 
     if cancel:
@@ -903,7 +904,8 @@ def _execute_transcript(job_id: str) -> None:
         elif item.kind != "video":
             raise transcript_service.TranscriptError("xhs_not_video", "这篇小红书笔记是图文，可直接生成笔记")
         _set_stage(job_id, "checking_subtitles", "running")
-        payload = transcript_service.transcribe(item, platform, url)
+        options = {"num_speakers": num_speakers} if num_speakers is not None else {}
+        payload = transcript_service.transcribe(item, platform, url, **options)
         if _cancelled(job_id):
             _finish(job_id, "canceled", stage="canceled")
             return

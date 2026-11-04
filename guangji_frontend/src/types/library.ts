@@ -56,6 +56,11 @@ export interface ContentProgress {
 export interface ContentItemDetail extends ContentItem {
   progress: ContentProgress
   personal_note: { content: string; updated_at: string | null }
+  /**
+   * 逐字稿来源。`platform-subtitles` 表示平台自带字幕，其余（remote-asr /
+   * fast-whisper 等）都是我们自己语音识别得到的。
+   */
+  transcript_source: string
 }
 
 export interface LibraryPage {

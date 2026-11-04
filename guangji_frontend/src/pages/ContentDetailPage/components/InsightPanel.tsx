@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BookOpen, ListOrdered, Loader2, MessageCircle, ScrollText, Sparkles } from 'lucide-react'
+import { BookOpen, ListOrdered, Loader2, MessageCircle, Pencil, ScrollText, Settings2, Sparkles } from 'lucide-react'
 import toast from 'react-hot-toast'
 import LibrarySelect from '@/components/library/LibrarySelect'
 import Markdown from '@/components/Markdown'
@@ -14,6 +14,7 @@ import {
   getTranscript,
   listAskTurns,
   listNotes,
+  renameTranscriptSpeaker,
   startNote,
   startTranscript,
 } from '@/services/library'
@@ -38,6 +39,16 @@ function clock(seconds: number): string {
 }
 
 const PENDING = ['queued', 'running']
+
+/** 逐字稿来源的面向用户叫法；未收录的引擎名原样展示。 */
+const SOURCE_LABEL: Record<string, string> = {
+  'platform-subtitles': '平台自带字幕',
+  'remote-asr': '语音识别',
+  'fast-whisper': '本地语音识别（fast-whisper）',
+  'mlx-whisper': '本地语音识别（mlx-whisper）',
+  bcut: '必剪语音识别',
+  kuaishou: '快手语音识别',
+}
 
 export default function InsightPanel({
   item,
@@ -93,6 +104,9 @@ export default function InsightPanel({
   })
 
   useEffect(() => {
+    if (!transcriptPending) {
+      queryClient.invalidateQueries({ queryKey: ['library', 'transcript', item.id] })
+    }
     if (!transcriptPending && notePending) {
       queryClient.invalidateQueries({ queryKey: ['library', 'notes', item.id] })
     }
@@ -107,8 +121,21 @@ export default function InsightPanel({
     onError: (err: { msg?: string }) => toast.error(err?.msg || '无法开始生成笔记'),
   })
 
+  const [speakerEdit, setSpeakerEdit] = useState<{ id: string; name: string; revision: string } | null>(null)
+  const renameSpeaker = useMutation({
+    mutationFn: ({ id, name, revision }: { id: string; name: string; revision: string }) =>
+      renameTranscriptSpeaker(item.id, id, name, revision),
+    onSuccess: data => {
+      queryClient.setQueryData(['library', 'transcript', item.id], data)
+      setSpeakerEdit(null)
+    },
+    onError: (error: { msg?: string }) => toast.error(error?.msg || '发言人改名失败'),
+  })
+  const speakerEditorId = useId()
+  const [speakerCount, setSpeakerCount] = useState('auto')
   const transcriptMutation = useMutation({
-    mutationFn: () => startTranscript(item.id),
+    mutationFn: (count?: number) => startTranscript(item.id, count),
+    onMutate: () => setSpeakerEdit(null),
     onSuccess: () => {
       toast.success('已加入转写队列')
       queryClient.invalidateQueries({ queryKey: ['library'] })
@@ -358,12 +385,104 @@ export default function InsightPanel({
 
             {transcriptQuery.data && (
               <>
-                <p className="text-muted mb-2 text-[10px]">
-                  来源：{transcriptQuery.data.source}
-                  {transcriptQuery.data.timestamps_trusted
-                    ? ' · 时间戳可用于跳转'
-                    : ' · 这个来源没有可靠时间戳'}
-                </p>
+                <div className="border-line mb-2 border-b pb-3">
+                  <p className="text-muted text-[11px]">
+                    {SOURCE_LABEL[transcriptQuery.data.source] ?? transcriptQuery.data.source}
+                    {transcriptQuery.data.timestamps_trusted ? ' · 点击时间可跳转' : ' · 无可靠时间戳'}
+                  </p>
+                  {transcriptQuery.data.source === 'remote-asr' && (
+                    <details className="mt-1">
+                      <summary className="lib-focus text-muted hover:text-accent inline-flex cursor-pointer list-none items-center gap-1.5 rounded-[var(--radius-control)] py-1 text-[11px] [&::-webkit-details-marker]:hidden">
+                        <Settings2 className="size-3.5" aria-hidden="true" />
+                        转写设置
+                      </summary>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="text-muted text-[11px]">发言人数</span>
+                        <LibrarySelect
+                          variant="filter"
+                          ariaLabel="发言人数"
+                          value={speakerCount}
+                          onChange={setSpeakerCount}
+                          options={[
+                            { value: 'auto', label: '自动识别' },
+                            ...Array.from({ length: 12 }, (_, index) => ({
+                              value: String(index + 1),
+                              label: `${index + 1} 人`,
+                            })),
+                          ]}
+                        />
+                        <button
+                          type="button"
+                          className="lib-focus text-accent hover:bg-accent-soft rounded-[var(--radius-control)] px-2 py-1.5 text-xs disabled:opacity-60"
+                          disabled={transcriptPending || transcriptMutation.isPending || renameSpeaker.isPending}
+                          onClick={() => transcriptMutation.mutate(speakerCount === 'auto' ? undefined : Number(speakerCount))}
+                        >
+                          {transcriptPending ? '处理中…' : '重新分析'}
+                        </button>
+                        {segments.some(segment => segment.speaker_name) && (
+                          <p className="text-muted w-full text-[11px]">重新分析可能改变发言者编号，届时需要重新命名。</p>
+                        )}
+                      </div>
+                    </details>
+                  )}
+                  {segments.some(segment => segment.speaker) && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <span className="text-muted mr-1 text-[11px]">发言人</span>
+                      {[...new Map(segments.flatMap(segment =>
+                        segment.speaker ? [[segment.speaker, segment.speaker_name ?? ''] as const] : []
+                      ))].map(([id, name]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          aria-label={`编辑${name || `发言者 ${id}`}的名称`}
+                          aria-expanded={speakerEdit?.id === id}
+                          aria-controls={speakerEdit?.id === id ? speakerEditorId : undefined}
+                          className="lib-focus bg-accent-soft text-accent hover:bg-accent-wash aria-expanded:bg-accent-wash inline-flex min-w-0 items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs transition-colors disabled:opacity-60"
+                          disabled={transcriptPending || transcriptMutation.isPending || renameSpeaker.isPending}
+                          onClick={() => setSpeakerEdit(speakerEdit?.id === id ? null : { id, name, revision: transcriptQuery.data!.revision })}
+                        >
+                          <span className="truncate">{name || `发言者 ${id}`}</span>
+                          <Pencil className="size-3 shrink-0" aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {speakerEdit && !transcriptPending && (
+                    <form
+                      id={speakerEditorId}
+                      className="border-line bg-paper mt-2 grid w-full max-w-sm gap-2 rounded-[var(--radius-control)] border p-3"
+                      onSubmit={event => {
+                        event.preventDefault()
+                        renameSpeaker.mutate(speakerEdit)
+                      }}
+                    >
+                      <label htmlFor={`${speakerEditorId}-name`} className="text-ink-soft text-xs font-medium">
+                        发言者 {speakerEdit.id} 的显示名称
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          id={`${speakerEditorId}-name`}
+                          key={speakerEdit.id}
+                          autoFocus
+                          maxLength={40}
+                          placeholder="输入姓名或角色"
+                          aria-describedby={`${speakerEditorId}-hint`}
+                          className="lib-focus border-line bg-paper text-ink placeholder:text-muted h-8 min-w-[9rem] flex-1 rounded-[var(--radius-control)] border px-2.5 text-xs"
+                          value={speakerEdit.name}
+                          disabled={renameSpeaker.isPending}
+                          onChange={event => setSpeakerEdit({ ...speakerEdit, name: event.target.value })}
+                        />
+                        <div className="ml-auto flex items-center gap-1">
+                          <button type="button" disabled={renameSpeaker.isPending} onClick={() => setSpeakerEdit(null)} className="lib-focus text-ink-soft hover:bg-accent-soft rounded-[var(--radius-control)] px-2.5 py-1.5 text-xs disabled:opacity-60">取消</button>
+                          <button type="submit" disabled={renameSpeaker.isPending} className="lib-focus bg-accent hover:bg-accent-strong rounded-[var(--radius-control)] px-2.5 py-1.5 text-xs font-medium text-white disabled:opacity-60">
+                            {renameSpeaker.isPending ? '保存中…' : '保存'}
+                          </button>
+                        </div>
+                      </div>
+                      <p id={`${speakerEditorId}-hint`} className="text-muted text-[11px]">留空可恢复默认编号。</p>
+                    </form>
+                  )}
+                </div>
                 <div className="flex min-w-0 flex-col">
                   {segments.length === 0 && (
                     <p className="text-[16px] leading-[1.9] whitespace-pre-wrap">
@@ -382,6 +501,9 @@ export default function InsightPanel({
                         {clock(segment.start)}
                       </span>
                       <span className="min-w-0 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap">
+                        {segment.speaker && (
+                          <span className="text-accent mr-2 text-xs">{segment.speaker_name || `发言者 ${segment.speaker}`}</span>
+                        )}
                         {segment.text}
                       </span>
                     </button>

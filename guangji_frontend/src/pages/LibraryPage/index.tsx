@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, CheckSquare, LayoutGrid, List, Loader2, Menu, Plus, Search, SquareX } from 'lucide-react'
+import {
+  ArrowRight,
+  CheckSquare,
+  LayoutGrid,
+  List,
+  Loader2,
+  Menu,
+  Plus,
+  Search,
+  SquareX,
+} from 'lucide-react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import LibrarySelect from '@/components/library/LibrarySelect'
@@ -37,7 +47,11 @@ const KIND_TABS: { value: '' | ItemKind; label: string }[] = [
 function navFromParams(params: URLSearchParams): LibraryNav {
   const view = params.get('view') ?? 'all'
   if (view.startsWith('collection:')) {
-    return { type: 'collection', id: view.slice('collection:'.length), name: params.get('name') ?? '收藏夹' }
+    return {
+      type: 'collection',
+      id: view.slice('collection:'.length),
+      name: params.get('name') ?? '收藏夹',
+    }
   }
   if (view === 'later' || view === 'starred' || view === 'archived') return { type: view }
   return { type: 'all' }
@@ -199,7 +213,10 @@ export default function LibraryPage() {
   })
 
   const facets = facetsQuery.data
-  const items = useMemo(() => itemsQuery.data?.pages.flatMap(page => page.items) ?? [], [itemsQuery.data])
+  const items = useMemo(
+    () => itemsQuery.data?.pages.flatMap(page => page.items) ?? [],
+    [itemsQuery.data]
+  )
 
   // Opening a card remembers where the user was, so "返回" can restore it.
   useEffect(() => {
@@ -219,8 +236,10 @@ export default function LibraryPage() {
   }, [location.search])
   const resumable = resumeQuery.data?.items ?? []
   const isEmptyLibrary = facets?.total === 0 && !urlQuery
-  const activeTitle = nav.type === 'collection' ? nav.name : NAV_TITLES[nav.type]?.title ?? '我的收藏'
-  const activeHint = nav.type === 'collection' ? '这个收藏夹里的内容。' : NAV_TITLES[nav.type]?.hint ?? ''
+  const activeTitle =
+    nav.type === 'collection' ? nav.name : (NAV_TITLES[nav.type]?.title ?? '我的收藏')
+  const activeHint =
+    nav.type === 'collection' ? '这个收藏夹里的内容。' : (NAV_TITLES[nav.type]?.hint ?? '')
 
   const platformOptions = [
     { value: '__all__', label: '所有来源' },
@@ -235,41 +254,51 @@ export default function LibraryPage() {
   ]
   const tagOptions = [
     { value: '__all__', label: '所有标签' },
-    ...(facets?.tags ?? []).map(entry => ({ value: entry.name, label: `${entry.name}（${entry.count}）` })),
+    ...(facets?.tags ?? []).map(entry => ({
+      value: entry.name,
+      label: `${entry.name}（${entry.count}）`,
+    })),
   ]
-  const folderOptions = (collectionsQuery.data ?? []).map(entry => ({ value: entry.id, label: entry.name }))
+  const folderOptions = (collectionsQuery.data ?? []).map(entry => ({
+    value: entry.id,
+    label: entry.name,
+  }))
 
   function toggleSelected(id: string) {
-    setSelected(current => (current.includes(id) ? current.filter(v => v !== id) : [...current, id]))
+    setSelected(current =>
+      current.includes(id) ? current.filter(v => v !== id) : [...current, id]
+    )
   }
 
   return (
-    <div className="flex h-screen bg-canvas text-ink">
+    <div className="bg-canvas text-ink flex h-screen">
       <div className="hidden h-full md:flex">
         <LibrarySidebar
-        nav={nav}
-        facets={facets}
-        queueCounts={{
-          active: (jobsQuery.data ?? []).filter(job => ['queued', 'running', 'verifying'].includes(job.status)).length,
-          failed: (jobsQuery.data ?? []).filter(job => job.status === 'failed').length,
-        }}
-        onNavigate={next => {
-          const nextParams = new URLSearchParams()
-          if (next.type === 'collection') {
-            nextParams.set('view', `collection:${next.id}`)
-            nextParams.set('name', next.name)
-          } else if (next.type !== 'all') {
-            nextParams.set('view', next.type)
-          }
-          if (kind) nextParams.set('kind', kind)
-          if (platform) nextParams.set('platform', platform)
-          if (tag) nextParams.set('tag', tag)
-          if (urlQuery) nextParams.set('q', urlQuery)
-          if (sort !== 'new') nextParams.set('sort', sort)
-          if (layout !== 'grid') nextParams.set('layout', layout)
-          setSelected([])
-          setParams(nextParams, { replace: true })
-        }}
+          nav={nav}
+          facets={facets}
+          queueCounts={{
+            active: (jobsQuery.data ?? []).filter(job =>
+              ['queued', 'running', 'verifying'].includes(job.status)
+            ).length,
+            failed: (jobsQuery.data ?? []).filter(job => job.status === 'failed').length,
+          }}
+          onNavigate={next => {
+            const nextParams = new URLSearchParams()
+            if (next.type === 'collection') {
+              nextParams.set('view', `collection:${next.id}`)
+              nextParams.set('name', next.name)
+            } else if (next.type !== 'all') {
+              nextParams.set('view', next.type)
+            }
+            if (kind) nextParams.set('kind', kind)
+            if (platform) nextParams.set('platform', platform)
+            if (tag) nextParams.set('tag', tag)
+            if (urlQuery) nextParams.set('q', urlQuery)
+            if (sort !== 'new') nextParams.set('sort', sort)
+            if (layout !== 'grid') nextParams.set('layout', layout)
+            setSelected([])
+            setParams(nextParams, { replace: true })
+          }}
           onCreateCollection={async name => {
             await collectionMutation.mutateAsync(name)
           }}
@@ -284,12 +313,14 @@ export default function LibraryPage() {
             onClick={() => setNavOpen(false)}
             className="absolute inset-0 bg-black/40"
           />
-          <div className="absolute inset-y-0 left-0 flex bg-shell shadow-xl">
+          <div className="bg-shell absolute inset-y-0 left-0 flex shadow-xl">
             <LibrarySidebar
               nav={nav}
               facets={facets}
               queueCounts={{
-                active: (jobsQuery.data ?? []).filter(job => ['queued', 'running', 'verifying'].includes(job.status)).length,
+                active: (jobsQuery.data ?? []).filter(job =>
+                  ['queued', 'running', 'verifying'].includes(job.status)
+                ).length,
                 failed: (jobsQuery.data ?? []).filter(job => job.status === 'failed').length,
               }}
               onNavigate={next => {
@@ -314,23 +345,23 @@ export default function LibraryPage() {
       )}
 
       <main className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-2 border-b border-line px-4 py-3 md:gap-3 md:px-8 md:py-4">
+        <header className="border-line flex items-center gap-2 border-b px-4 py-3 md:gap-3 md:px-8 md:py-4">
           <button
             type="button"
             onClick={() => setNavOpen(true)}
             aria-label="打开导航"
-            className="lib-focus lib-tap grid h-11 w-11 shrink-0 place-items-center rounded-md text-ink-soft hover:bg-accent-soft md:hidden"
+            className="lib-focus lib-tap text-ink-soft hover:bg-accent-soft grid h-11 w-11 shrink-0 place-items-center rounded-md md:hidden"
           >
             <Menu className="h-5 w-5" />
           </button>
-          <div className="flex min-w-0 flex-1 items-center gap-2.5 text-muted">
+          <div className="text-muted flex min-w-0 flex-1 items-center gap-2.5">
             <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
             <input
               value={search}
               onChange={event => setSearch(event.target.value)}
               placeholder="搜索标题、正文、笔记…"
               aria-label="搜索收藏"
-              className="lib-focus w-full max-w-[520px] bg-transparent text-[13px] text-ink placeholder:text-muted"
+              className="lib-focus text-ink placeholder:text-muted w-full max-w-[520px] bg-transparent text-[13px]"
             />
           </div>
           <button
@@ -341,7 +372,9 @@ export default function LibraryPage() {
             }}
             aria-pressed={selectionMode}
             className={`lib-focus lib-tap inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] border px-3 py-2 text-[12px] ${
-              selectionMode ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-paper text-ink-soft'
+              selectionMode
+                ? 'border-accent bg-accent-soft text-accent'
+                : 'border-line bg-paper text-ink-soft'
             }`}
           >
             {selectionMode ? <SquareX className="h-4 w-4" /> : <CheckSquare className="h-4 w-4" />}
@@ -350,7 +383,7 @@ export default function LibraryPage() {
           <button
             type="button"
             onClick={() => setCollectOpen(true)}
-            className="lib-focus lib-tap inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] bg-accent px-3.5 py-2 text-[12px] font-medium text-white hover:bg-accent-strong"
+            className="lib-focus lib-tap bg-accent hover:bg-accent-strong inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] px-3.5 py-2 text-[12px] font-medium text-white"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             收集内容
@@ -358,7 +391,7 @@ export default function LibraryPage() {
         </header>
 
         {selectionMode && (
-          <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent-soft px-8 py-2.5 text-[12px]">
+          <div className="border-line bg-accent-soft flex flex-wrap items-center gap-2 border-b px-8 py-2.5 text-[12px]">
             <span className="text-ink-soft">已选择 {selected.length} 条</span>
             <div className="w-[180px]">
               <LibrarySelect
@@ -380,7 +413,7 @@ export default function LibraryPage() {
               type="button"
               disabled={!selected.length}
               onClick={() => bulkMutation.mutate({ action: 'later' })}
-              className="lib-focus rounded-md border border-line bg-paper px-2.5 py-1.5 disabled:opacity-50"
+              className="lib-focus border-line bg-paper rounded-md border px-2.5 py-1.5 disabled:opacity-50"
             >
               稍后看
             </button>
@@ -388,7 +421,7 @@ export default function LibraryPage() {
               type="button"
               disabled={!selected.length}
               onClick={() => bulkMutation.mutate({ action: 'trash' })}
-              className="lib-focus rounded-md border border-line bg-paper px-2.5 py-1.5 text-warn disabled:opacity-50"
+              className="lib-focus border-line bg-paper text-warn rounded-md border px-2.5 py-1.5 disabled:opacity-50"
             >
               移入回收站
             </button>
@@ -398,7 +431,7 @@ export default function LibraryPage() {
                 setSelected([])
                 setSelectionMode(false)
               }}
-              className="lib-focus ml-auto text-muted hover:text-ink"
+              className="lib-focus text-muted hover:text-ink ml-auto"
             >
               退出
             </button>
@@ -408,11 +441,13 @@ export default function LibraryPage() {
         <div ref={scrollRef} className="lib-scroll flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[1500px] px-8 py-7">
             <section className="mb-6">
-              <span className="text-[11px] font-semibold tracking-[2px] text-accent">
+              <span className="text-accent text-[11px] font-semibold tracking-[2px]">
                 A PLACE FOR WHAT MATTERS
               </span>
-              <h1 className="mt-1.5 text-[30px] font-semibold tracking-[-0.5px] text-ink">{activeTitle}</h1>
-              <p className="mt-1 text-[13px] text-muted">{activeHint}</p>
+              <h1 className="text-ink mt-1.5 text-[30px] font-semibold tracking-[-0.5px]">
+                {activeTitle}
+              </h1>
+              <p className="text-muted mt-1 text-[13px]">{activeHint}</p>
             </section>
 
             {!online && (
@@ -425,16 +460,16 @@ export default function LibraryPage() {
             )}
 
             {isEmptyLibrary ? (
-              <section className="rounded-[var(--radius-card)] border border-dashed border-line-strong bg-paper/60 px-6 py-16 text-center">
-                <h2 className="text-[18px] font-semibold text-ink">收藏库还是空的</h2>
-                <p className="mx-auto mt-2 max-w-[420px] text-[12px] leading-relaxed text-muted">
+              <section className="border-line-strong bg-paper/60 rounded-[var(--radius-card)] border border-dashed px-6 py-16 text-center">
+                <h2 className="text-ink text-[18px] font-semibold">收藏库还是空的</h2>
+                <p className="text-muted mx-auto mt-2 max-w-[420px] text-[12px] leading-relaxed">
                   把你在各个平台看到的视频和文章收进来。本地归档与 AI 笔记都可以之后单独补做，
                   不会影响收藏本身。
                 </p>
                 <button
                   type="button"
                   onClick={() => setCollectOpen(true)}
-                  className="lib-focus mt-6 inline-flex items-center gap-1.5 rounded-[var(--radius-control)] bg-accent px-4 py-2.5 text-[12px] font-medium text-white hover:bg-accent-strong"
+                  className="lib-focus bg-accent hover:bg-accent-strong mt-6 inline-flex items-center gap-1.5 rounded-[var(--radius-control)] px-4 py-2.5 text-[12px] font-medium text-white"
                 >
                   <Plus className="h-4 w-4" aria-hidden="true" />
                   收集第一份内容
@@ -446,27 +481,33 @@ export default function LibraryPage() {
                   <section aria-label="继续观看和阅读" className="mb-7 grid gap-4 md:grid-cols-2">
                     {resumable.map(item => {
                       const percent = item.duration_seconds
-                        ? Math.min(100, ((item.position_seconds ?? 0) / item.duration_seconds) * 100)
+                        ? Math.min(
+                            100,
+                            ((item.position_seconds ?? 0) / item.duration_seconds) * 100
+                          )
                         : 0
                       return (
                         <button
                           key={item.id}
                           type="button"
                           onClick={() => navigate(`/items/${item.id}`)}
-                          className="lib-focus flex items-center gap-4 rounded-[var(--radius-card)] border border-line bg-paper p-3 text-left hover:border-line-strong"
+                          className="lib-focus border-line bg-paper hover:border-line-strong flex items-center gap-4 rounded-[var(--radius-card)] border p-3 text-left"
                         >
                           <span className="min-w-0 flex-1">
-                            <span className="block text-[10px] text-accent">
+                            <span className="text-accent block text-[10px]">
                               {item.kind === 'video' ? '继续观看' : '继续阅读'}
                             </span>
-                            <span className="mt-0.5 block truncate text-[13px] font-medium text-ink">
+                            <span className="text-ink mt-0.5 block truncate text-[13px] font-medium">
                               {item.title}
                             </span>
-                            <span className="mt-1.5 block h-[3px] w-full max-w-[180px] overflow-hidden rounded bg-line">
-                              <span className="block h-full bg-accent" style={{ width: `${percent}%` }} />
+                            <span className="bg-line mt-1.5 block h-[3px] w-full max-w-[180px] overflow-hidden rounded">
+                              <span
+                                className="bg-accent block h-full"
+                                style={{ width: `${percent}%` }}
+                              />
                             </span>
                           </span>
-                          <ArrowRight className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+                          <ArrowRight className="text-muted h-4 w-4 shrink-0" aria-hidden="true" />
                         </button>
                       )
                     })}
@@ -474,10 +515,12 @@ export default function LibraryPage() {
                 )}
 
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="flex items-baseline gap-2.5 text-[15px] font-semibold text-ink">
+                  <h2 className="text-ink flex items-baseline gap-2.5 text-[15px] font-semibold">
                     {nav.type === 'collection' ? '这个收藏夹' : '我的收藏'}
-                    <span className="text-[11px] font-normal text-muted">
-                      {itemsQuery.isFetching && <Loader2 className="mr-1 inline h-3 w-3 animate-spin" />}
+                    <span className="text-muted text-[11px] font-normal">
+                      {itemsQuery.isFetching && (
+                        <Loader2 className="mr-1 inline h-3 w-3 animate-spin" />
+                      )}
                       {items.length} 份内容
                     </span>
                   </h2>
@@ -493,7 +536,7 @@ export default function LibraryPage() {
                           onClick={() => updateParams({ kind: tab.value || null })}
                           className={`lib-focus lib-tap min-w-[44px] rounded-md px-3 py-1.5 text-[12px] transition-colors ${
                             kind === tab.value
-                              ? 'bg-accent-soft font-semibold text-accent'
+                              ? 'bg-accent-soft text-accent font-semibold'
                               : 'text-muted hover:bg-[#eef1eb]'
                           }`}
                         >
@@ -506,7 +549,9 @@ export default function LibraryPage() {
                       variant="filter"
                       ariaLabel="来源"
                       value={platform || '__all__'}
-                      onChange={value => updateParams({ platform: value === '__all__' ? null : value })}
+                      onChange={value =>
+                        updateParams({ platform: value === '__all__' ? null : value })
+                      }
                       options={platformOptions}
                     />
                     <LibrarySelect
@@ -524,12 +569,14 @@ export default function LibraryPage() {
                       options={sortOptions}
                     />
 
-                    <div className="flex rounded-md border border-line p-0.5">
+                    <div className="border-line flex rounded-md border p-0.5">
                       {(['grid', 'list'] as const).map(option => (
                         <button
                           key={option}
                           type="button"
-                          onClick={() => updateParams({ layout: option === 'grid' ? null : option })}
+                          onClick={() =>
+                            updateParams({ layout: option === 'grid' ? null : option })
+                          }
                           aria-pressed={layout === option}
                           aria-label={option === 'grid' ? '网格视图' : '列表视图'}
                           className={`lib-focus lib-tap-square grid h-6 w-7 place-items-center rounded ${
@@ -550,13 +597,18 @@ export default function LibraryPage() {
                 {itemsQuery.isPending ? (
                   <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
                     {[0, 1, 2].map(index => (
-                      <div key={index} className="h-[300px] animate-pulse rounded-[var(--radius-card)] bg-[#eceee9]" />
+                      <div
+                        key={index}
+                        className="h-[300px] animate-pulse rounded-[var(--radius-card)] bg-[#eceee9]"
+                      />
                     ))}
                   </div>
                 ) : items.length === 0 ? (
-                  <div className="rounded-[var(--radius-card)] border border-dashed border-line bg-paper px-6 py-14 text-center">
-                    <p className="text-[14px] font-medium text-ink">没有匹配的内容</p>
-                    <p className="mt-1.5 text-[12px] text-muted">试试其他关键词，或换一个筛选条件。</p>
+                  <div className="border-line bg-paper rounded-[var(--radius-card)] border border-dashed px-6 py-14 text-center">
+                    <p className="text-ink text-[14px] font-medium">没有匹配的内容</p>
+                    <p className="text-muted mt-1.5 text-[12px]">
+                      试试其他关键词，或换一个筛选条件。
+                    </p>
                   </div>
                 ) : (
                   <div
@@ -588,7 +640,7 @@ export default function LibraryPage() {
                       type="button"
                       onClick={() => itemsQuery.fetchNextPage()}
                       disabled={itemsQuery.isFetchingNextPage}
-                      className="lib-focus rounded-[var(--radius-control)] border border-line bg-paper px-4 py-2 text-[12px] text-ink-soft hover:bg-accent-soft disabled:opacity-60"
+                      className="lib-focus border-line bg-paper text-ink-soft hover:bg-accent-soft rounded-[var(--radius-control)] border px-4 py-2 text-[12px] disabled:opacity-60"
                     >
                       {itemsQuery.isFetchingNextPage ? '正在加载…' : '加载更多'}
                     </button>
@@ -597,7 +649,7 @@ export default function LibraryPage() {
               </>
             )}
 
-            <footer className="mt-10 flex flex-wrap justify-between gap-3 text-[10px] text-muted">
+            <footer className="text-muted mt-10 flex flex-wrap justify-between gap-3 text-[10px]">
               <span>保留原内容，也保留自己的理解。</span>
               <span>本地优先 · 归档状态与笔记状态分别记录</span>
             </footer>

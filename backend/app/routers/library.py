@@ -531,9 +531,12 @@ def storage_info(db: Session = Depends(get_db)):
 # --------------------------------------------------------------------------
 
 @router.post("/library/items/{item_id}/transcript")
-def start_transcript(item_id: str, db: Session = Depends(get_db)):
+def start_transcript(
+    item_id: str, num_speakers: int | None = Query(default=None, ge=1, le=12),
+    db: Session = Depends(get_db),
+):
     try:
-        job, created = job_service.enqueue_transcript(db, item_id)
+        job, created = job_service.enqueue_transcript(db, item_id, num_speakers=num_speakers)
         db.commit()
     except ValueError:
         db.rollback()
@@ -554,6 +557,27 @@ def get_transcript(item_id: str, db: Session = Depends(get_db)):
     if data is None:
         return JSONResponse(status_code=404, content={"code": "transcript_missing", "msg": "还没有转写文本", "data": None})
     return R.success(data=data)
+
+
+class SpeakerNameRequest(BaseModel):
+    name: str = Field(max_length=40)
+    revision: str = Field(max_length=40)
+
+
+@router.patch("/library/items/{item_id}/transcript/speakers/{speaker}")
+def rename_speaker(item_id: str, speaker: str, body: SpeakerNameRequest, db: Session = Depends(get_db)):
+    try:
+        lib.get_item(db, item_id)
+    except lib.LibraryError as err:
+        return failure(err)
+    name = body.name.strip()
+    if name and not name.isprintable():
+        return JSONResponse(status_code=422, content={"code": "invalid_speaker_name", "msg": "请输入单行名称"})
+    if not transcript_service.rename_speaker(db, item_id, speaker, name, body.revision):
+        db.rollback()
+        return JSONResponse(status_code=409, content={"code": "speaker_conflict", "msg": "逐字稿已变化，请刷新后再试"})
+    db.commit()
+    return R.success(data=transcript_service.load(db, item_id))
 
 
 @router.post("/library/items/{item_id}/notes")

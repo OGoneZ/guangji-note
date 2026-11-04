@@ -78,7 +78,8 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
     let node = containerRef.current?.parentElement ?? null
     while (node) {
       const style = window.getComputedStyle(node)
-      if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight) return node
+      if (/(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight)
+        return node
       node = node.parentElement
     }
     return null
@@ -246,7 +247,10 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
     // The final position must survive a reload even if the last scroll was
     // still inside the throttle window.
     const flush = () => capturePosition()
-    target.addEventListener('scroll', onScroll, { capture: true, passive: true } as AddEventListenerOptions)
+    target.addEventListener('scroll', onScroll, {
+      capture: true,
+      passive: true,
+    } as AddEventListenerOptions)
     window.addEventListener('pagehide', flush)
     const onHidden = () => {
       if (document.visibilityState === 'hidden') flush()
@@ -276,17 +280,19 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
     >
       {showToc && (
         <nav aria-label="文章目录" className="hidden self-start lg:sticky lg:top-6 lg:block">
-          <p className="mb-2 text-[11px] text-muted">这篇文章</p>
+          <p className="text-muted mb-2 text-[11px]">这篇文章</p>
           <ul className="flex flex-col gap-1">
             {headings.map(heading => (
               <li key={heading.id}>
                 <button
                   type="button"
                   onClick={() => {
-                    const node = containerRef.current?.querySelector<HTMLElement>(`[data-block="${heading.id}"]`)
+                    const node = containerRef.current?.querySelector<HTMLElement>(
+                      `[data-block="${heading.id}"]`
+                    )
                     node?.scrollIntoView({ block: 'start', behavior: 'smooth' })
                   }}
-                  className="lib-focus w-full rounded px-1 py-1 text-left text-[12px] leading-relaxed text-[#6c756f] hover:text-accent"
+                  className="lib-focus hover:text-accent w-full rounded px-1 py-1 text-left text-[12px] leading-relaxed text-[#6c756f]"
                 >
                   {heading.text}
                 </button>
@@ -299,16 +305,19 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
       <div ref={containerRef} className={focus ? '' : 'min-w-0'}>
         {!focus && (
           <>
-            <span className="text-[11px] font-semibold tracking-[2px] text-accent">
+            <span className="text-accent text-[11px] font-semibold tracking-[2px]">
               {article.site || '网页'} · 本地正文快照
             </span>
             <h1
-              className="mt-2 font-semibold leading-snug tracking-[-0.4px] text-ink"
-              style={{ fontFamily: 'var(--font-display)', fontSize: readingSize === 'large' ? '34px' : '31px' }}
+              className="text-ink mt-2 leading-snug font-semibold tracking-[-0.4px]"
+              style={{
+                fontFamily: 'var(--font-display)',
+                fontSize: readingSize === 'large' ? '34px' : '31px',
+              }}
             >
               {article.title}
             </h1>
-            <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-muted">
+            <div className="text-muted mt-3 flex flex-wrap items-center gap-3 text-[11px]">
               <span>{article.author || item.author || '未知作者'}</span>
               <span>{Math.max(1, Math.round(article.reading_seconds / 60))} 分钟阅读</span>
               <span>归档于 {article.archived_at.slice(0, 10)}</span>
@@ -322,12 +331,12 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
               type="button"
               onClick={() => setTocOpen(value => !value)}
               aria-expanded={tocOpen}
-              className="lib-focus lib-tap inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-paper px-3 py-1.5 text-[11px] text-ink-soft"
+              className="lib-focus lib-tap border-line bg-paper text-ink-soft inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border px-3 py-1.5 text-[11px]"
             >
               目录（{headings.length}）
             </button>
             {tocOpen && (
-              <ol className="mt-2 flex flex-col gap-1 rounded-md bg-accent-wash p-2">
+              <ol className="bg-accent-wash mt-2 flex flex-col gap-1 rounded-md p-2">
                 {headings.map(heading => (
                   <li key={heading.id}>
                     <button
@@ -336,7 +345,7 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
                         scrollToBlock(heading.id)
                         setTocOpen(false)
                       }}
-                      className="lib-focus w-full rounded px-1.5 py-1 text-left text-[12px] text-ink-soft"
+                      className="lib-focus text-ink-soft w-full rounded px-1.5 py-1 text-left text-[12px]"
                     >
                       {heading.text}
                     </button>
@@ -348,30 +357,35 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
         )}
 
         {!focus && (
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setMarking(value => !value)}
-            aria-pressed={marking}
-            className={`lib-focus inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border px-3 py-1.5 text-[11px] ${
-              marking ? 'border-accent bg-accent-soft text-accent' : 'border-line bg-paper text-ink-soft'
-            }`}
-          >
-            <Highlighter className="h-3.5 w-3.5" aria-hidden="true" />
-            {marking ? '点击段落标记 / 取消' : '标记重点'}
-          </button>
-          <span className="text-[11px] text-muted">{annotations.length} 处标记</span>
-        </div>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMarking(value => !value)}
+              aria-pressed={marking}
+              className={`lib-focus inline-flex items-center gap-1.5 rounded-[var(--radius-control)] border px-3 py-1.5 text-[11px] ${
+                marking
+                  ? 'border-accent bg-accent-soft text-accent'
+                  : 'border-line bg-paper text-ink-soft'
+              }`}
+            >
+              <Highlighter className="h-3.5 w-3.5" aria-hidden="true" />
+              {marking ? '点击段落标记 / 取消' : '标记重点'}
+            </button>
+            <span className="text-muted text-[11px]">{annotations.length} 处标记</span>
+          </div>
         )}
 
         {!focus && annotations.length > 0 && (
           <ol className="mt-3 flex flex-col gap-1.5 rounded-md bg-[#f0f4ec] p-3">
             {annotations.map(entry => (
-              <li key={entry.id} className="flex items-start gap-2 text-[11px] leading-relaxed text-[#4c5c50]">
+              <li
+                key={entry.id}
+                className="flex items-start gap-2 text-[11px] leading-relaxed text-[#4c5c50]"
+              >
                 <button
                   type="button"
                   onClick={() => scrollToBlock(entry.block_id)}
-                  className="lib-focus min-w-0 flex-1 text-left hover:text-accent"
+                  className="lib-focus hover:text-accent min-w-0 flex-1 text-left"
                 >
                   {entry.quote || entry.block_id}
                 </button>
@@ -385,7 +399,7 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
                     })
                   }}
                   aria-label="取消这条标记"
-                  className="lib-focus shrink-0 text-muted hover:text-warn"
+                  className="lib-focus text-muted hover:text-warn shrink-0"
                 >
                   取消
                 </button>
@@ -422,7 +436,9 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
                     />
                   )}
                   {block.text && (
-                    <figcaption className="mt-2 text-center text-[11px] text-muted">{block.text}</figcaption>
+                    <figcaption className="text-muted mt-2 text-center text-[11px]">
+                      {block.text}
+                    </figcaption>
                   )}
                 </figure>
               )
@@ -434,8 +450,8 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
                   data-block={block.id}
                   style={blockStyle(block, readingSize)}
                   onClick={marking ? () => annotationMutation.mutate(block) : undefined}
-                  className={`text-ink ${annotated.has(block.id) ? 'border-l-2 border-accent pl-3' : ''} ${
-                    marking ? 'cursor-pointer hover:bg-accent-wash' : ''
+                  className={`text-ink ${annotated.has(block.id) ? 'border-accent border-l-2 pl-3' : ''} ${
+                    marking ? 'hover:bg-accent-wash cursor-pointer' : ''
                   }`}
                 >
                   {block.text}
@@ -451,7 +467,11 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
             }
             if (block.type === 'quote') {
               return (
-                <blockquote key={block.id} data-block={block.id} style={blockStyle(block, readingSize)}>
+                <blockquote
+                  key={block.id}
+                  data-block={block.id}
+                  style={blockStyle(block, readingSize)}
+                >
                   {block.text}
                 </blockquote>
               )
@@ -469,8 +489,8 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
                 data-block={block.id}
                 style={blockStyle(block, readingSize)}
                 onClick={marking ? () => annotationMutation.mutate(block) : undefined}
-                className={`${annotated.has(block.id) ? 'border-l-2 border-accent bg-accent-wash pl-3' : ''} ${
-                  marking ? 'cursor-pointer hover:bg-accent-wash' : ''
+                className={`${annotated.has(block.id) ? 'border-accent bg-accent-wash border-l-2 pl-3' : ''} ${
+                  marking ? 'hover:bg-accent-wash cursor-pointer' : ''
                 }`}
               >
                 {block.text}
@@ -479,7 +499,7 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
           })}
         </div>
 
-        <p className="mt-10 border-t border-line pt-4 text-[11px] leading-relaxed text-muted">
+        <p className="border-line text-muted mt-10 border-t pt-4 text-[11px] leading-relaxed">
           这是保存在本地的正文快照，不依赖原网站。原链接若有更新，以你收藏时的内容为准。
         </p>
       </div>

@@ -172,6 +172,11 @@ def get_item_detail(db: Session, item_id: str) -> dict:
     data = dto_many(db, [item])[0]
     progress = db.get(ItemProgress, item_id)
     note = db.get(PersonalNote, item_id)
+    transcript = db.get(Transcript, item_id)
+    # "platform-subtitles" means the captions came from the platform itself;
+    # anything else was produced by ASR. The player uses this to decide whether
+    # captions may be shown by default (ASR captions duplicate burned-in ones).
+    data["transcript_source"] = transcript.source if transcript else ""
     data["progress"] = {
         "position_seconds": progress.position_seconds if progress else None,
         "anchor": json.loads(progress.anchor) if progress else {},

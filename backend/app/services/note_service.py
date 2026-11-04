@@ -159,7 +159,7 @@ def context_segments(db: Session, item_id: str) -> tuple[list[dict], bool, str]:
             raw = []
         segments = [
             {"start": float(seg.get("start", 0)), "end": float(seg.get("end", 0)),
-             "text": seg.get("text", "")}
+             "text": seg.get("text", ""), "speaker": seg.get("speaker_name") or seg.get("speaker")}
             for seg in raw if seg.get("text")
         ]
         if not segments:
@@ -180,7 +180,7 @@ def _segments(db: Session, item_id: str) -> tuple[list[TranscriptSegment], str]:
     segments, _trusted, source = context_segments(db, item_id)
     if not segments:
         raise NoteError("transcript_required", "需要先完成转写，才能生成笔记", retryable=False)
-    return [TranscriptSegment(start=s["start"], end=s["end"], text=s["text"]) for s in segments], source
+    return [TranscriptSegment(start=s["start"], end=s["end"], text=s["text"], speaker=s.get("speaker")) for s in segments], source
 
 
 def _xhs_visual_context(item, snapshot):
@@ -219,7 +219,7 @@ def generate(db: Session, item_id: str, *, style: str = "",
     images = []
     if is_xhs:
         raw, _trusted, body_source = context_segments(db, item_id)
-        segments = [TranscriptSegment(start=s["start"], end=s["end"], text=s["text"]) for s in raw]
+        segments = [TranscriptSegment(start=s["start"], end=s["end"], text=s["text"], speaker=s.get("speaker")) for s in raw]
         if item.kind == "article" or not segments:
             images = _xhs_visual_context(item, snapshot)
             body_source = "article-body"
@@ -465,7 +465,9 @@ def ask(db: Session, item_id: str, question: str, *,
         )
     else:
         context = "\n".join(
-            f"[{_stamp(s.get('start', 0))}] {(s.get('text') or '').strip()}" for s in picked
+            f"[{_stamp(s.get('start', 0))}] "
+            f"{'发言者 ' + s['speaker'] + '：' if s.get('speaker') else ''}{s['text'].strip()}"
+            for s in picked
         )
     if not context.strip():
         raise NoteError("transcript_required", "这份内容还没有可用的转写文本", retryable=False)

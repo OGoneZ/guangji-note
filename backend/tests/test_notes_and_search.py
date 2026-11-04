@@ -254,3 +254,26 @@ def test_note_requires_transcript(client, provider):
         assert record.error_code == "transcript_required"
         assert db.get(NoteVersion, "missing") is None
         assert db.query(NoteVersion).count() == 0
+
+
+def test_rename_speaker_updates_context_and_rejects_old_transcript(client):
+    response = client.post("/api/library/items", json={"url": "https://www.bilibili.com/video/BV1u9em63E2q"})
+    item_id = response.json()["data"]["item"]["id"]
+    segments = [{**entry, "speaker": speaker} for entry, speaker in zip(SEGMENTS, ["S1", "S2", "S1"])]
+    base = f"/api/library/items/{item_id}/transcript"
+    with SessionLocal() as db:
+        transcript_service.persist(db, item_id, {"segments": segments, "full_text": "访谈"})
+        db.commit()
+    revision = client.get(base).json()["data"]["revision"]
+    result = client.patch(f"{base}/speakers/S1", json={"name": " 主持人 ", "revision": revision})
+    assert result.status_code == 200
+    assert [entry.get("speaker_name") for entry in result.json()["data"]["segments"]] == ["主持人", None, "主持人"]
+    with SessionLocal() as db:
+        context, _, _ = note_service.context_segments(db, item_id)
+        assert [entry["speaker"] for entry in context] == ["主持人", "S2", "主持人"]
+    reset = client.patch(f"{base}/speakers/S1", json={"name": "", "revision": revision})
+    assert all("speaker_name" not in entry for entry in reset.json()["data"]["segments"])
+    with SessionLocal() as db:
+        transcript_service.persist(db, item_id, {"segments": segments, "full_text": "新访谈"})
+        db.commit()
+    assert client.patch(f"{base}/speakers/S1", json={"name": "主持人", "revision": revision}).status_code == 409

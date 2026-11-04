@@ -13,6 +13,7 @@ export const PROCESSING_STAGES: Record<string, string> = {
   extracting_audio: '提取音轨',
   preparing_audio: '准备压缩音频分段',
   transcribing: '语音识别',
+  diarizing: '区分发言者',
   saving_transcript: '保存逐字稿',
   fetching: '抓取原页面',
   extracting: '提取正文',

@@ -33,7 +33,13 @@ function formatClock(seconds: number): string {
 
 const SAVE_INTERVAL_MS = 10_000
 
-export default function VideoWorkspace({ item, assets, focus, onToggleFocus, onRegisterSeek }: VideoWorkspaceProps) {
+export default function VideoWorkspace({
+  item,
+  assets,
+  focus,
+  onToggleFocus,
+  onRegisterSeek,
+}: VideoWorkspaceProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const restoredRef = useRef(false)
   const lastSavedRef = useRef<number>(item.progress.position_seconds ?? 0)
@@ -43,6 +49,9 @@ export default function VideoWorkspace({ item, assets, focus, onToggleFocus, onR
   const video = assets.find(asset => asset.kind === 'video' && asset.status === 'ready')
   const poster = assets.find(asset => asset.kind === 'poster')
   const subtitle = assets.find(asset => asset.kind === 'subtitle' && asset.status === 'ready')
+  // 平台字幕（作者/CC 字幕）可以默认显示；语音识别得到的字幕默认关闭，
+  // 否则对自带硬字幕的视频会把文字叠一层。
+  const platformCaptions = item.transcript_source === 'platform-subtitles'
 
   useEffect(() => {
     if (!onRegisterSeek) return
@@ -109,11 +118,11 @@ export default function VideoWorkspace({ item, assets, focus, onToggleFocus, onR
 
   if (!video) {
     return (
-      <div className="grid aspect-video place-items-center rounded-[var(--radius-card)] border border-line bg-[#eceee9] text-center">
+      <div className="border-line grid aspect-video place-items-center rounded-[var(--radius-card)] border bg-[#eceee9] text-center">
         <div className="px-6">
           <Play className="mx-auto h-7 w-7 text-[#9aa79c]" aria-hidden="true" />
-          <p className="mt-3 text-[13px] font-medium text-ink">本地副本尚未就绪</p>
-          <p className="mx-auto mt-1 max-w-[360px] text-[11px] leading-relaxed text-muted">
+          <p className="text-ink mt-3 text-[13px] font-medium">本地副本尚未就绪</p>
+          <p className="text-muted mx-auto mt-1 max-w-[360px] text-[11px] leading-relaxed">
             归档通过校验后，这里会直接播放本地文件。在那之前不会展示一个无法播放的播放器。
           </p>
         </div>
@@ -136,9 +145,7 @@ export default function VideoWorkspace({ item, assets, focus, onToggleFocus, onR
           onPause={event => persist(event.currentTarget.currentTime, true)}
           onSeeked={event => persist(event.currentTarget.currentTime, true)}
           onEnded={event => persist(event.currentTarget.duration, true)}
-          onError={() =>
-            setError('本地文件读取失败。请检查归档目录是否仍可访问，或重新发起归档。')
-          }
+          onError={() => setError('本地文件读取失败。请检查归档目录是否仍可访问，或重新发起归档。')}
         >
           {subtitle && (
             <track
@@ -146,14 +153,17 @@ export default function VideoWorkspace({ item, assets, focus, onToggleFocus, onR
               src={apiUrl(subtitle.url)}
               srcLang="zh"
               label="字幕"
-              default
+              //
+              // 只有平台自带字幕才自动打开：我们的字幕是从音转出来的，
+              // 若画面里本来就烧死了字幕，默认叠加就会把同一句话打两遍。
+              default={platformCaptions}
             />
           )}
           你的浏览器无法播放这个本地视频文件。
         </video>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-3 text-[11px] text-muted">
+      <div className="text-muted mt-3 flex flex-wrap items-center gap-3 text-[11px]">
         <span className="tabular-nums">
           {formatClock(currentTime)} / {formatClock(item.duration_seconds ?? 0)}
         </span>
@@ -161,7 +171,7 @@ export default function VideoWorkspace({ item, assets, focus, onToggleFocus, onR
         <button
           type="button"
           onClick={onToggleFocus}
-          className="lib-focus ml-auto inline-flex items-center gap-1.5 rounded-md border border-line bg-paper px-2.5 py-1.5 text-[11px] text-ink-soft hover:bg-accent-soft"
+          className="lib-focus border-line bg-paper text-ink-soft hover:bg-accent-soft ml-auto inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px]"
         >
           {focus ? (
             <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -173,7 +183,7 @@ export default function VideoWorkspace({ item, assets, focus, onToggleFocus, onR
       </div>
 
       {(error || item.archive_status === 'missing') && (
-        <p role="alert" className="mt-3 rounded-md bg-[#f7ece6] px-3 py-2 text-[11px] text-warn">
+        <p role="alert" className="text-warn mt-3 rounded-md bg-[#f7ece6] px-3 py-2 text-[11px]">
           {error || '记录显示已归档，但本地文件当前不可访问。请检查归档目录后重试。'}
         </p>
       )}
