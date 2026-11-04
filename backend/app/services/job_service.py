@@ -413,6 +413,10 @@ def _progress_sink(job_id):
                 job_id, stage, details.get("offset_seconds"), details.get("chunk_seconds"),
                 details.get("reason"), details.get("retry"), details.get("retry_delay"),
             )
+        if stage in ("checking_cdn", "switching_cdn", "cdn_fallback"):
+            logger.info("job %s %s cdn=%s next_cdn=%s bytes=%s/%s speed_Bps=%s",
+                        job_id, stage, details.get("cdn"), details.get("next_cdn"),
+                        details.get("downloaded_bytes"), details.get("total_bytes"), details.get("speed"))
         if stage == "downloading" and details.get("downloaded_bytes"):
             format_id = details.get("format_id")
             if format_id != last_format or now - last_download_log >= 30 or details.get("download_finished"):

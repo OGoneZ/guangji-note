@@ -20,6 +20,7 @@ import ffmpeg
 import yt_dlp
 
 from app.downloaders.base import YDL_RETRY_OPTS
+from app.downloaders.bilibili_archive import BilibiliArchiveDL
 from app.services import storage
 from app.services.processing_progress import report
 from app.services.cookie_manager import CookieConfigManager
@@ -128,7 +129,8 @@ def download_media(platform: str, url: str, output_dir: Path, max_height: int | 
         options = _ydl_options(platform, output_dir, max_height)
         options["progress_hooks"] = [_download_progress(output_dir)]
         options["postprocessor_hooks"] = [_postprocess_progress]
-        with yt_dlp.YoutubeDL(options) as ydl:
+        downloader = BilibiliArchiveDL if platform == "bilibili" else yt_dlp.YoutubeDL
+        with downloader(options) as ydl:
             info = ydl.extract_info(url, download=True)
             metadata = source_metadata(info)
             (output_dir / "source.json").write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
