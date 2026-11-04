@@ -395,16 +395,32 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
         )}
 
         <div className="mt-7">
+          {article.images_expected !== undefined &&
+            article.images_expected > article.blocks.filter(block => block.type === 'image').length && (
+              <p className="text-muted mb-4 text-xs">部分原图暂时无法保存，以下是已归档的内容。</p>
+            )}
           {article.blocks.map(block => {
             if (block.type === 'image') {
               return (
                 <figure key={block.id} data-block={block.id} className="my-6">
-                  <img
-                    src={apiUrl(block.src ?? '')}
-                    alt={block.text || '文章配图'}
-                    loading="lazy"
-                    className="w-full rounded-lg border border-line bg-paper"
-                  />
+                  {block.live_src ? (
+                    <video
+                      src={apiUrl(block.live_src)}
+                      poster={apiUrl(block.src ?? '')}
+                      aria-label={block.text || '小红书实况照片'}
+                      controls
+                      playsInline
+                      preload="none"
+                      className="border-line bg-paper w-full rounded-lg border"
+                    />
+                  ) : (
+                    <img
+                      src={apiUrl(block.src ?? '')}
+                      alt={block.text || '文章配图'}
+                      loading="lazy"
+                      className="border-line bg-paper w-full rounded-lg border"
+                    />
+                  )}
                   {block.text && (
                     <figcaption className="mt-2 text-center text-[11px] text-muted">{block.text}</figcaption>
                   )}

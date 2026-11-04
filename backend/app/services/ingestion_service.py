@@ -5,6 +5,8 @@ is stored as a link so the user's intent is preserved, with an explicit
 "unsupported for archiving" outcome instead of a failed collection.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 import re
 from urllib.parse import ParseResult, parse_qs, urlencode, urlparse, urlunparse
@@ -45,6 +47,30 @@ VIDEO_HOSTS = {
     "kuaishou.com": "kuaishou",
 }
 
+XHS_SHORT_HOSTS = {"xhslink.com", "xhslink.cn"}
+XHS_NOTE_HOSTS = {"www.xiaohongshu.com", "xiaohongshu.com", "www.rednote.com", "rednote.com"}
+XHS_NOTE_PATH = re.compile(r"/(?:explore|discovery/item|user/profile/[a-f0-9]{24})/([a-f0-9]{24})/?$")
+XHS_SHORT_PATH = re.compile(r"/(?:[ao]/)?[A-Za-z0-9]+/?$")
+
+
+def xhs_canonical_url(note_id: str) -> str:
+    return f"https://www.xiaohongshu.com/discovery/item/{note_id}"
+
+
+def _xhs_link(url: str) -> ParsedLink | None:
+    parsed = urlparse(url)
+    if parsed.hostname not in XHS_SHORT_HOSTS | XHS_NOTE_HOSTS:
+        return None
+    if parsed.username is not None or parsed.password is not None or parsed.port not in (None, 80, 443):
+        return None
+    if parsed.hostname in XHS_SHORT_HOSTS and XHS_SHORT_PATH.fullmatch(parsed.path):
+        canonical = f"https://{parsed.hostname}{parsed.path.rstrip('/')}"
+        return ParsedLink("link", "xiaohongshu", None, canonical, url)
+    if parsed.hostname in XHS_NOTE_HOSTS and (note := XHS_NOTE_PATH.fullmatch(parsed.path)):
+        return ParsedLink("link", "xiaohongshu", note[1], xhs_canonical_url(note[1]), url)
+    return None
+
+
 WECHAT_HOST = "mp.weixin.qq.com"
 #: Identity parameters of a WeChat post; everything else (scene/chksm/srcid/…)
 #: is per-share noise that would otherwise create duplicate items.
@@ -81,6 +107,13 @@ def _first_url(text: str) -> str:
 
 
 def parse_link(text: str) -> ParsedLink:
+    for match in URL_IN_TEXT.finditer(text or ""):
+        candidate = re.split(r"[，。！？；：）】》」』〗”]", match.group(0), maxsplit=1)[0].rstrip(".,!?;:")
+        try:
+            if (xhs := _xhs_link(candidate)) is not None:
+                return xhs
+        except ValueError:
+            continue
     raw = _first_url(text)
 
     if not raw.lower().startswith(("http://", "https://")):

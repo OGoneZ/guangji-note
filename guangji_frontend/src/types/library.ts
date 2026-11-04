@@ -137,6 +137,7 @@ export interface ArticleBlock {
   level?: number
   ordered?: boolean
   src?: string
+  live_src?: string
 }
 
 export interface ArticleSnapshot {
@@ -149,6 +150,7 @@ export interface ArticleSnapshot {
   reading_seconds: number
   text_chars: number
   blocks: ArticleBlock[]
+  images_expected?: number
 }
 
 export interface Chapter {

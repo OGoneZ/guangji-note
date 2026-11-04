@@ -8,18 +8,21 @@ like it has one.
 
 from __future__ import annotations
 
+import base64
+from io import BytesIO
 import json
 import re
 
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models.library import AskTurn, LibraryItem, NoteVersion, Transcript, utcnow
+from app.db.models.library import AskTurn, ItemSource, LibraryItem, NoteVersion, Transcript, utcnow
 from app.gpt.gpt_factory import GPTFactory
 from app.models.gpt_model import GPTSource
 from app.models.model_config import ModelConfig
 from app.models.transcriber_model import TranscriptSegment
-from app.services import article_service
+from app.services import article_service, storage
 from app.services.provider import ProviderService
 from app.utils.logger import get_logger
 
@@ -180,13 +183,52 @@ def _segments(db: Session, item_id: str) -> tuple[list[TranscriptSegment], str]:
     return [TranscriptSegment(start=s["start"], end=s["end"], text=s["text"]) for s in segments], source
 
 
+def _xhs_visual_context(item, snapshot):
+    if item.kind == "article":
+        paths = [
+            article_service.resolve_resource(item.id, block["src"].rsplit("/", 1)[-1])
+            for block in snapshot.get("blocks", []) if block.get("type") == "image" and block.get("src")
+        ]
+    else:
+        paths = [storage.item_dir(item.id) / "media" / "poster.jpg"]
+    if len(paths) > 12:
+        paths = [paths[round(index * (len(paths) - 1) / 11)] for index in range(12)]
+    images = []
+    for path in paths:
+        try:
+            with Image.open(path) as image:
+                image.thumbnail((960, 960))
+                buffer = BytesIO()
+                image.convert("RGB").save(buffer, format="JPEG", quality=76)
+        except (OSError, ValueError):
+            continue
+        images.append("data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii"))
+    return images
+
+
 def generate(db: Session, item_id: str, *, style: str = "",
              provider_id: str | None = None, model_name: str | None = None) -> dict:
     item = db.get(LibraryItem, item_id)
     if item is None:
         raise NoteError("item_not_found", "收藏不存在", retryable=False)
 
-    segments, body_source = _segments(db, item_id)
+    is_xhs = db.execute(select(ItemSource.id).where(
+        ItemSource.item_id == item_id, ItemSource.platform == "xiaohongshu"
+    ).limit(1)).scalar_one_or_none() is not None
+    snapshot = (article_service.load_article(item_id) or {}) if item.kind == "article" else {}
+    images = []
+    if is_xhs:
+        raw, _trusted, body_source = context_segments(db, item_id)
+        segments = [TranscriptSegment(start=s["start"], end=s["end"], text=s["text"]) for s in raw]
+        if item.kind == "article" or not segments:
+            images = _xhs_visual_context(item, snapshot)
+            body_source = "article-body"
+        if item.kind == "video" and not segments and item.body_text.strip():
+            segments = [TranscriptSegment(start=0, end=0, text=item.body_text)]
+        if not segments and not images:
+            raise NoteError("content_required", "本地归档没有可用于分析的文字或图片", retryable=False)
+    else:
+        segments, body_source = _segments(db, item_id)
     config, chosen = resolve_model(db, provider_id, model_name)
 
     # An article body has no timeline: sending it through the video template
@@ -194,7 +236,6 @@ def generate(db: Session, item_id: str, *, style: str = "",
     # markers that cannot exist.
     article_switches: dict = {}
     if body_source == "article-body":
-        snapshot = article_service.load_article(item_id) or {}
         article_switches = {
             "content_kind": "article",
             "article_kind": snapshot.get("kind") or "article",
@@ -207,6 +248,9 @@ def generate(db: Session, item_id: str, *, style: str = "",
         title=item.title or "未命名内容",
         tags=",".join([]),
         screenshot=False,
+        video_img_urls=images or None,
+        extras=(f"以下是视频发布时的说明，仅作补充素材：\n{item.body_text[:4000]}"
+                if is_xhs and item.kind == "video" and body_source != "article-body" and item.body_text else None),
         link=False,
         style=style or None,
         _format=["summary"],
@@ -214,7 +258,24 @@ def generate(db: Session, item_id: str, *, style: str = "",
     )
     try:
         gpt = GPTFactory().from_config(config)
-        markdown = gpt.summarize(source)
+        try:
+            markdown = gpt.summarize(source)
+        except Exception as exc:
+            detail = str(exc).lower()
+            vision_error = any(word in detail for word in (
+                "image_url", "multimodal", "vision", "image input", "does not support image",
+                "不支持图片", "不支持图像",
+            ))
+            if not images or not vision_error:
+                raise
+            if not segments:
+                raise NoteError("vision_model_required", "请使用支持图片输入的 AI 模型分析这条内容") from exc
+            source.video_img_urls = None
+            markdown = gpt.summarize(source)
+            if markdown and markdown.strip():
+                markdown = "> 本次分析基于文字，所选模型未能读取图片。\n\n" + markdown
+    except NoteError:
+        raise
     except Exception as exc:  # noqa: BLE001 - surface provider errors as job failures
         raise NoteError("note_failed", f"生成笔记失败：{exc}", retryable=True) from exc
 

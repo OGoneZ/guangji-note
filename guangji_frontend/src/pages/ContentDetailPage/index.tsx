@@ -59,6 +59,7 @@ const PLATFORM_LABEL: Record<string, string> = {
 // 页面状态比「归档失败」精确得多：微信的失败页也是 HTTP 200，
 // 只有把这些状态显示出来，用户才知道该重试还是该放弃。
 const SOURCE_STATUS_HINT: Record<string, string> = {
+  xhs_restricted: '小红书暂时限制访问，请从小红书重新复制分享链接后重试。',
   deleted: '原文已被作者删除，微信侧不再提供内容。收藏仍然保留。',
   violation: '原文因违规被平台下架，无法再抓取。',
   account_closed: '发布这篇内容的公众号已注销。',
@@ -384,13 +385,13 @@ export default function ContentDetailPage() {
                 <div className="border-line-strong bg-paper rounded-[var(--radius-card)] border border-dashed px-6 py-12 text-center">
                   <p className="text-ink text-[15px] font-medium">
                     {item.archive_status === 'failed'
-                      ? '这篇文章没有保存成功'
+                      ? '这条内容没有保存成功'
                       : item.archive_status === 'missing'
                         ? '本地正文文件缺失'
-                        : '这篇文章目前只有链接'}
+                        : '这条内容目前只有链接'}
                   </p>
                   <p className="text-muted mx-auto mt-2 max-w-[420px] text-[12px] leading-relaxed">
-                    {item.kind === 'link'
+                    {item.kind === 'link' && item.platform !== 'xiaohongshu'
                       ? '这条收藏只保存了链接，没有可自动抓取的正文。你仍然可以保留它，稍后自己阅读。'
                       : item.archive_status === 'failed'
                         ? (SOURCE_STATUS_HINT[item.source_status] ??
@@ -398,7 +399,7 @@ export default function ContentDetailPage() {
                         : '正文快照尚未生成。原链接失效后，这篇文章将无法再读到内容。'}
                   </p>
                   <div className="mt-5 flex flex-wrap justify-center gap-2">
-                    {item.kind !== 'link' && (
+                    {(item.kind !== 'link' || item.platform === 'xiaohongshu') && (
                       <button
                         type="button"
                         onClick={() => archive.mutate()}
@@ -410,7 +411,7 @@ export default function ContentDetailPage() {
                           ? '正在排队…'
                           : item.archive_status === 'failed'
                             ? '重试归档'
-                            : '归档正文'}
+                            : item.platform === 'xiaohongshu' ? '归档小红书笔记' : '归档正文'}
                       </button>
                     )}
                     {item.source_url && (

@@ -14,6 +14,8 @@ import os
 import socket
 import traceback
 import threading
+
+import requests
 import time
 
 from sqlalchemy import case, select
@@ -28,9 +30,11 @@ from app.services import (
     storage,
     transcript_service,
     wechat_article,
+    xiaohongshu,
 )
 from app.utils.logger import get_logger
 from app.services.processing_progress import reporting, report
+from app.services.ingestion_service import xhs_canonical_url
 
 logger = get_logger(__name__)
 
@@ -39,6 +43,7 @@ POLL_SECONDS = float(os.getenv("LIBRARY_JOB_POLL_SECONDS", "1.5"))
 OWNER = f"{socket.gethostname()}:{os.getpid()}"
 
 ACTIVE_STATUSES = ("queued", "running")
+_XHS_ARCHIVE_LOCK = threading.Lock()
 
 STATUS_FIELDS = {
     "archive": "archive_status",
@@ -118,6 +123,12 @@ def enqueue_archive(db: Session, item_id: str, payload: dict | None = None) -> t
     return job, True
 
 
+def _is_xhs(db: Session, item_id: str) -> bool:
+    return db.execute(select(ItemSource.id).where(
+        ItemSource.item_id == item_id, ItemSource.platform == xiaohongshu.PLATFORM
+    ).limit(1)).scalar_one_or_none() is not None
+
+
 def enqueue_transcript(db: Session, item_id: str) -> tuple[Job, bool]:
     item = db.get(LibraryItem, item_id)
     if item is None:
@@ -125,7 +136,12 @@ def enqueue_transcript(db: Session, item_id: str) -> tuple[Job, bool]:
     existing = active_job(db, item_id, "transcript")
     if existing is not None:
         return existing, False
-    job = Job(item_id=item_id, kind="transcript", status="queued", stage="queued")
+    payload = {}
+    if _is_xhs(db, item_id) and item.archive_status != "ready":
+        archive, _ = enqueue_archive(db, item_id)
+        payload["depends_on"] = [archive.id]
+    job = Job(item_id=item_id, kind="transcript", status="queued", stage="queued",
+              payload=json.dumps(payload))
     db.add(job)
     item.transcript_status = "queued"
     item.updated_at = utcnow()
@@ -157,9 +173,13 @@ def _note_dependencies(db: Session, item: LibraryItem, payload: dict) -> dict:
     payload = {**payload}
     payload.pop("depends_on", None)
     transcript = db.get(Transcript, item.id)
-    if transcript is not None and transcript.full_text.strip():
+    is_xhs = _is_xhs(db, item.id)
+    if transcript is not None and (transcript.full_text.strip() or (is_xhs and item.transcript_status == "ready")):
         return payload
-    if item.kind == "video":
+    if is_xhs and item.archive_status != "ready":
+        dependency, _ = enqueue_archive(db, item.id)
+        payload["depends_on"] = [dependency.id]
+    elif item.kind == "video":
         dependency, _ = enqueue_transcript(db, item.id)
         payload["depends_on"] = [dependency.id]
     elif item.kind == "article" and not article_service.load_article(item.id):
@@ -211,7 +231,7 @@ def retry_job(db: Session, job_id: str) -> Job:
     if job.attempts >= job.max_attempts:
         raise ValueError("attempts_exhausted")
     _requeue(db, job)
-    if job.kind == "transcript" and active_job(db, job.item_id, "note") is None:
+    if job.kind in ("archive", "transcript") and active_job(db, job.item_id, "note") is None:
         latest_note = db.execute(
             select(Job).where(Job.item_id == job.item_id, Job.kind == "note")
             .order_by(Job.created_at.desc()).limit(1)
@@ -240,7 +260,13 @@ def _requeue(db: Session, job: Job) -> None:
     item = db.get(LibraryItem, job.item_id)
     if item is not None:
         if job.kind == "note":
-            job.payload = json.dumps(_note_dependencies(db, item, json.loads(job.payload or "{}")), ensure_ascii=False)
+            job.payload = json.dumps(_note_dependencies(db, item, payload), ensure_ascii=False)
+        elif job.kind == "transcript" and _is_xhs(db, item.id):
+            payload.pop("depends_on", None)
+            if item.archive_status != "ready":
+                archive, _ = enqueue_archive(db, item.id)
+                payload["depends_on"] = [archive.id]
+            job.payload = json.dumps(payload)
         _set_status(item, job.kind, "queued")
         item.updated_at = utcnow()
     db.flush()
@@ -305,6 +331,14 @@ def _claim(db: Session) -> Job | None:
         if any(dep.status != "ready" for dep in dependencies):
             candidate.stage = "waiting_dependencies"
             continue
+        if candidate.kind == "note" and any(dep.kind == "archive" for dep in dependencies):
+            item = db.get(LibraryItem, candidate.item_id)
+            if item is not None and item.kind == "video" and _is_xhs(db, item.id):
+                payload = _note_dependencies(db, item, payload)
+                candidate.payload = json.dumps(payload, ensure_ascii=False)
+                if payload.get("depends_on"):
+                    candidate.stage = "waiting_dependencies"
+                    continue
         job = candidate
         break
     if job is None:
@@ -470,6 +504,13 @@ def execute_archive(job_id: str) -> None:
 
     scratch = storage.work_dir(job_id)
     try:
+        if platform == xiaohongshu.PLATFORM:
+            with _XHS_ARCHIVE_LOCK:
+                if _cancelled(job_id):
+                    _finish(job_id, "canceled", stage="canceled")
+                else:
+                    _archive_xhs(job_id, item_id, scratch, job_payload.get("max_height"))
+            return
         if kind == "article":
             _archive_article(job_id, item_id, url, platform, title)
             return
@@ -521,13 +562,96 @@ def execute_archive(job_id: str) -> None:
     except (archive_service.ArchiveError, article_service.ArticleError) as exc:
         logger.warning(f"archive job {job_id} failed: {exc.code} {exc.message}")
         _finish(job_id, "failed", stage="failed", code=exc.code, message=exc.message,
-                archive_status="failed", source_status=getattr(exc, "source_status", None))
+                archive_status="failed",
+                source_status="xhs_restricted" if exc.code == "xhs_access_restricted"
+                else getattr(exc, "source_status", None))
     except Exception as exc:  # noqa: BLE001 - a worker must never die silently
         logger.error(f"archive job {job_id} crashed: {exc}\n{traceback.format_exc()}")
         _finish(job_id, "failed", stage="failed", code="internal_error",
                 message="归档过程出现未预期错误", archive_status="failed")
     finally:
         storage.remove_work_dir(job_id)
+
+
+def _archive_xhs(job_id: str, item_id: str, scratch, max_height: int | None) -> None:
+    with SessionLocal() as db:
+        sources = db.execute(select(ItemSource.source_url).where(
+            ItemSource.item_id == item_id, ItemSource.platform == xiaohongshu.PLATFORM
+        ).order_by(ItemSource.created_at.desc(), ItemSource.is_primary.asc())).scalars().all()
+        item = db.get(LibraryItem, item_id)
+        if item is None:
+            return
+        canonical, title, kind = item.canonical_url, item.title, item.kind
+
+    if kind == "video" and (reused := archive_service.existing_archive(item_id, None)):
+        _publish_records(job_id, item_id, reused, xiaohongshu.PLATFORM, canonical, title)
+        return
+    scratch.mkdir(parents=True, exist_ok=True)
+    _set_stage(job_id, "fetching", "running")
+
+    def cancelled():
+        return _cancelled(job_id)
+
+    with requests.Session() as session:
+        failure = None
+        for url in sources[:2]:
+            if cancelled():
+                _finish(job_id, "canceled", stage="canceled")
+                return
+            try:
+                note = xiaohongshu.fetch_note(session, url)
+                break
+            except article_service.ArticleError as exc:
+                if not exc.retryable:
+                    raise
+                failure = exc
+        else:
+            raise failure or article_service.ArticleError("xhs_not_a_note", "请分享单篇小红书笔记链接")
+
+        canonical = xhs_canonical_url(note.note_id)
+        _set_stage(job_id, "downloading", "running")
+        if note.kind == "article":
+            article, extra, images = xiaohongshu.archive_article(session, note, item_id, scratch, cancelled)
+        else:
+            result = xiaohongshu.download_video(
+                session, note, scratch, max_height or storage.archive_max_height(), cancelled,
+            )
+        if cancelled():
+            _finish(job_id, "canceled", stage="canceled")
+            return
+
+    source = {"platform": xiaohongshu.PLATFORM, "source_url": canonical, "title": note.title}
+    _set_stage(job_id, "verifying", "verifying")
+    if note.kind == "article":
+        published = article_service.publish_article(
+            item_id, article, source, extra=extra, min_text_chars=0, local_images=images,
+        )
+        _publish_article_records(job_id, item_id, published, note.title, xhs_note=note)
+    else:
+        path, media = result
+        published = archive_service.publish(item_id, path, media=media, source={**source, "description": note.description})
+        _publish_records(job_id, item_id, published, xiaohongshu.PLATFORM, canonical, note.title, xhs_note=note)
+
+
+def _record_xhs_identity(db: Session, item: LibraryItem, note: xiaohongshu.Note) -> None:
+    item.kind = note.kind
+    canonical = xhs_canonical_url(note.note_id)
+    owner = db.execute(select(ItemSource).where(
+        ItemSource.platform == xiaohongshu.PLATFORM, ItemSource.source_id == note.note_id
+    )).scalar_one_or_none()
+    if owner is None:
+        primary = db.execute(select(ItemSource).where(
+            ItemSource.item_id == item.id, ItemSource.platform == xiaohongshu.PLATFORM,
+            ItemSource.is_primary.is_(True),
+        )).scalars().first()
+        if primary is not None:
+            primary.source_id = note.note_id
+        item.canonical_url = canonical
+    elif owner.item_id == item.id:
+        item.canonical_url = canonical
+    if note.kind == "video":
+        item.body_text = note.description[:200_000]
+        _apply_metadata(db, item, {"title": note.title, "author": note.author, "excerpt": note.description})
 
 
 def _archive_article(job_id: str, item_id: str, url: str, platform: str, title: str) -> None:
@@ -552,12 +676,17 @@ def _archive_article(job_id: str, item_id: str, url: str, platform: str, title: 
         extra=extra,
         min_text_chars=threshold,
     )
+    _publish_article_records(job_id, item_id, published, title)
 
+
+def _publish_article_records(job_id, item_id, published, title, *, xhs_note=None):
     with SessionLocal() as db:
         job = db.get(Job, job_id)
         item = db.get(LibraryItem, item_id)
         if job is None or item is None:
             return
+        if xhs_note is not None:
+            _record_xhs_identity(db, item, xhs_note)
         article = published["article"]
         # create_item stores the URL as a placeholder title until the page is
         # fetched, so a URL-shaped title is not a real user choice.
@@ -619,13 +748,15 @@ def _extract_article_by_source(html: str, final_url: str):
     return article_service.extract(html, final_url), None, None
 
 
-def _publish_records(job_id: str, item_id: str, published: dict, platform: str, url: str, title: str) -> None:
+def _publish_records(job_id: str, item_id: str, published: dict, platform: str, url: str, title: str, *, xhs_note=None) -> None:
     with SessionLocal() as db:
         job = db.get(Job, job_id)
         item = db.get(LibraryItem, item_id)
         if job is None or item is None:
             return
 
+        if xhs_note is not None:
+            _record_xhs_identity(db, item, xhs_note)
         media = published["media"]
         _upsert_asset(db, item_id, "video", published["video"], media)
         if published.get("poster"):
@@ -767,7 +898,10 @@ def _execute_transcript(job_id: str) -> None:
 
     try:
         scratch = storage.work_dir(job_id)
-        _refresh_metadata(job_id, item_id, platform, url, scratch)
+        if platform != xiaohongshu.PLATFORM:
+            _refresh_metadata(job_id, item_id, platform, url, scratch)
+        elif item.kind != "video":
+            raise transcript_service.TranscriptError("xhs_not_video", "这篇小红书笔记是图文，可直接生成笔记")
         _set_stage(job_id, "checking_subtitles", "running")
         payload = transcript_service.transcribe(item, platform, url)
         if _cancelled(job_id):

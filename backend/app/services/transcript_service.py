@@ -100,6 +100,14 @@ def transcribe(item: LibraryItem, platform: str, url: str) -> dict:
             "segments": segments,
         }
 
+    if platform == "xiaohongshu":
+        video = archived_video(item.id)
+        if video is None:
+            raise TranscriptError("xhs_archive_required", "请先完成小红书视频归档")
+        if archive_service.probe_media(video, allow_silent=True)["audio_codec"] is None:
+            return {"language": "", "source": "no-audio", "timestamps_trusted": False,
+                    "full_text": "", "segments": []}
+
     config = TranscriberConfigManager().get_config()
     try:
         with TemporaryDirectory(prefix=f"transcript-{item.id}-", dir=storage.work_root()) as temporary:

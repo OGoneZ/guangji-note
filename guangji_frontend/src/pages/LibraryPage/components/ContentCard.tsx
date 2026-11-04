@@ -25,6 +25,7 @@ const PLATFORM_LABEL: Record<string, string> = {
   douyin: '抖音',
   kuaishou: '快手',
   wechat: '公众号',
+  xiaohongshu: '小红书',
   web: '网页',
 }
 

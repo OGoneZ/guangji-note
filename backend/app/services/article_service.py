@@ -452,6 +452,7 @@ def publish_article(
     *,
     extra: dict | None = None,
     min_text_chars: int | None = None,
+    local_images: dict[str, str] | None = None,
 ) -> dict:
     """Write the offline snapshot.
 
@@ -460,7 +461,7 @@ def publish_article(
     reader's contract. ``min_text_chars`` relaxes the thin-page guard for short
     shares, where a 13-character body is the whole content.
     """
-    served = download_images(extracted.images, item_id)
+    served = download_images(extracted.images, item_id) if local_images is None else local_images
     threshold = MIN_TEXT_CHARS if min_text_chars is None else min_text_chars
 
     blocks = []
@@ -509,6 +510,12 @@ def publish_article(
         "files": {"article/article.json": {"bytes": staging.stat().st_size}},
         "images": len(served),
     }
+    if local_images is not None:
+        for block in blocks:
+            for key in ("src", "live_src"):
+                if block.get(key):
+                    resource = resolve_resource(item_id, block[key].rsplit("/", 1)[-1])
+                    manifest["files"][f"article/resources/{resource.name}"] = {"bytes": resource.stat().st_size}
     (storage.item_dir(item_id) / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
     )

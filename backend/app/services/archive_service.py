@@ -161,7 +161,7 @@ def download_audio(platform: str, url: str, output_dir: Path) -> Path:
     return audio
 
 
-def probe_media(path: Path) -> dict:
+def probe_media(path: Path, *, allow_silent: bool = False) -> dict:
     try:
         info = ffmpeg.probe(str(path))
     except Exception as exc:
@@ -172,7 +172,7 @@ def probe_media(path: Path) -> dict:
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     if video is None:
         raise ArchiveError("media_no_video", "归档文件缺少视频轨道", retryable=True)
-    if audio is None:
+    if audio is None and not allow_silent:
         raise ArchiveError("media_no_audio", "归档文件缺少音轨，不是完整视频", retryable=True)
 
     try:
@@ -185,13 +185,13 @@ def probe_media(path: Path) -> dict:
         "width": video.get("width"),
         "height": video.get("height"),
         "video_codec": video.get("codec_name"),
-        "audio_codec": audio.get("codec_name"),
+        "audio_codec": audio.get("codec_name") if audio else None,
         "bytes": path.stat().st_size,
     }
 
 
-def validate_media(path: Path, expected_duration: float | None) -> dict:
-    media = probe_media(path)
+def validate_media(path: Path, expected_duration: float | None, *, allow_silent: bool = False) -> dict:
+    media = probe_media(path, allow_silent=True) if allow_silent else probe_media(path)
     if not math.isfinite(media["duration"]) or media["duration"] <= 0:
         raise ArchiveError("media_duration_invalid", "归档时长为 0，可能是空文件", retryable=True)
 
@@ -210,7 +210,7 @@ def validate_media(path: Path, expected_duration: float | None) -> dict:
     try:
         decoded = subprocess.run(
             ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror",
-             "-err_detect", "explode", "-i", str(path), "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"],
+             "-err_detect", "explode", "-i", str(path), "-map", "0:v:0", "-map", "0:a:0?" if allow_silent else "0:a:0", "-f", "null", "-"],
             capture_output=True, timeout=max(1800, media["duration"] * 2),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -291,6 +291,8 @@ def publish(
             "media": media,
             "files": files,
         }
+        if "description" in source:
+            manifest["description"] = source["description"]
         (staging / "manifest.json").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
         )
@@ -327,7 +329,8 @@ def existing_archive(item_id: str, expected_duration: float | None) -> dict | No
         expected = manifest["files"]["media/video.mp4"]
         if video.stat().st_size != expected["bytes"] or sha256_of(video) != expected["sha256"]:
             return None
-        media = validate_media(video, expected_duration)
+        media = (validate_media(video, expected_duration, allow_silent=True)
+                 if manifest.get("platform") == "xiaohongshu" else validate_media(video, expected_duration))
     except (ArchiveError, ValueError, OSError, KeyError, TypeError):
         return None
     poster = final_dir / "media" / "poster.jpg"

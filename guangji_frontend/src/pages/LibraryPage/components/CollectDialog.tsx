@@ -62,7 +62,7 @@ export default function CollectDialog({
   const [tagDraft, setTagDraft] = useState('')
   const [collectionId, setCollectionId] = useState(defaultCollectionId)
   const [archive, setArchive] = useState(true)
-  const [note, setNote] = useState(false)
+  const [noteOverride, setNoteOverride] = useState<boolean>()
   const [style, setStyle] = useState('')
   const [quality, setQuality] = useState('')
   const [providerId, setProviderId] = useState('')
@@ -78,6 +78,8 @@ export default function CollectDialog({
     [aiQuery.data]
   )
   const hasAi = Boolean(aiQuery.data?.ready)
+  const isXiaohongshu = /https?:\/\/(?:xhslink\.(?:com|cn)|(?:www\.)?(?:xiaohongshu|rednote)\.com)\//i.test(url)
+  const note = noteOverride ?? (isXiaohongshu || Boolean(preferences.data?.note_on_collect))
 
   const models = useMemo(() => {
     const chosen = providers.find(provider => provider.id === providerId)
@@ -96,7 +98,7 @@ export default function CollectDialog({
     setTagDraft('')
     setCollectionId(defaultCollectionId)
     setArchive(true)
-    setNote(false)
+    setNoteOverride(undefined)
     setStyle('')
     setQuality('')
     setProviderId('')
@@ -110,7 +112,6 @@ export default function CollectDialog({
   useEffect(() => {
     if (!open || !defaultsReady || !pristineRef.current) return
     setArchive(preferences.data?.archive_on_collect ?? true)
-    setNote((preferences.data?.note_on_collect ?? false) && hasAi)
     setStyle(preferences.data?.note_style ?? '')
     setProviderId(preferences.data?.note_provider_id || providers[0]?.id || '')
     setModelName(preferences.data?.note_model_name || '')
@@ -193,7 +194,7 @@ export default function CollectDialog({
               onKeyDown={event => {
                 if (event.key === 'Enter') submit()
               }}
-              placeholder="粘贴视频或文章链接"
+              placeholder="粘贴内容链接或小红书分享文案"
               aria-invalid={Boolean(error)}
               aria-describedby={error ? 'collect-error' : undefined}
               className="lib-focus w-full rounded-[var(--radius-control)] border border-line bg-[#fafcf8] py-2.5 pl-9 pr-3 text-[13px] text-ink placeholder:text-[#a5b0a3]"
@@ -323,7 +324,7 @@ export default function CollectDialog({
               type="checkbox"
               checked={note && hasAi}
               disabled={!hasAi}
-              onChange={event => setNote(event.target.checked)}
+              onChange={event => setNoteOverride(event.target.checked)}
               className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-accent)] disabled:opacity-40"
             />
             <span className="min-w-0 flex-1">

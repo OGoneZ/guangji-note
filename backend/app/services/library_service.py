@@ -225,6 +225,12 @@ def _find_existing(db: Session, parsed: ParsedLink) -> LibraryItem | None:
         ).scalar_one_or_none()
         if row is not None:
             return db.get(LibraryItem, row.item_id)
+    if parsed.platform == "xiaohongshu":
+        item_id = db.execute(select(ItemSource.item_id).where(
+            ItemSource.platform == parsed.platform, ItemSource.source_url == parsed.original_url
+        ).limit(1)).scalar_one_or_none()
+        if item_id:
+            return db.get(LibraryItem, item_id)
     if parsed.canonical_url:
         return db.execute(
             select(LibraryItem).where(LibraryItem.canonical_url == parsed.canonical_url)
