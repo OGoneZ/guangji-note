@@ -123,6 +123,7 @@ export default function ProcessingPanel({ item }: { item: ContentItemDetail }) {
             const running = active(entry.status)
             const isFailed = ['failed', 'missing'].includes(entry.status)
             const progress = job?.progress
+            const downloadSpeed = job?.stage === 'downloading' ? progress?.speed : undefined
             const waitingForTranscript =
               entry.kind === 'note' &&
               entry.status === 'queued' &&
@@ -197,10 +198,20 @@ export default function ProcessingPanel({ item }: { item: ContentItemDetail }) {
                       {percent !== undefined && (
                         <span>
                           {percent.toFixed(0)}%
-                          {job?.stage === 'downloading' ? '（当前文件）' : '（音频识别）'}
+                          {job?.stage === 'downloading'
+                            ? '（当前文件）'
+                            : job?.stage === 'transcribing'
+                              ? '（音频识别）'
+                              : ''}
                         </span>
                       )}
                     </div>
+                    {!!downloadSpeed && (
+                      <p className="text-muted mt-1 text-[11px] tabular-nums">
+                        {Math.round(downloadSpeed / 1024)} KB/s
+                        {progress?.eta != null && ` · 当前文件剩余约 ${Math.ceil(progress.eta)} 秒`}
+                      </p>
+                    )}
                   </>
                 )}
                 {job?.started_at && (

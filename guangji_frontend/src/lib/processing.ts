@@ -15,6 +15,7 @@ export const PROCESSING_STAGES: Record<string, string> = {
   extracting: '提取正文',
   summarizing: 'AI 生成笔记',
   retrying: '重新尝试',
+  retrying_asr: '等待语音服务恢复',
   ready: '处理完成',
   failed: '处理失败',
   canceled: '已取消',

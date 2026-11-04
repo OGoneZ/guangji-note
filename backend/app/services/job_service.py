@@ -210,6 +210,21 @@ def retry_job(db: Session, job_id: str) -> Job:
         raise ValueError("job_not_retryable")
     if job.attempts >= job.max_attempts:
         raise ValueError("attempts_exhausted")
+    _requeue(db, job)
+    if job.kind == "transcript" and active_job(db, job.item_id, "note") is None:
+        latest_note = db.execute(
+            select(Job).where(Job.item_id == job.item_id, Job.kind == "note")
+            .order_by(Job.created_at.desc()).limit(1)
+        ).scalar_one_or_none()
+        if (latest_note is not None and latest_note.status == "failed"
+                and latest_note.error_code == "dependency_failed"
+                and latest_note.attempts < latest_note.max_attempts
+                and job.id in json.loads(latest_note.payload or "{}").get("depends_on", [])):
+            _requeue(db, latest_note)
+    return job
+
+
+def _requeue(db: Session, job: Job) -> None:
     job.status = "queued"
     job.stage = "queued"
     job.error_code = ""
@@ -229,7 +244,6 @@ def retry_job(db: Session, job_id: str) -> Job:
         _set_status(item, job.kind, "queued")
         item.updated_at = utcnow()
     db.flush()
-    return job
 
 
 def list_jobs(db: Session, item_id: str = "", limit: int = 50) -> list[Job]:
@@ -369,10 +383,15 @@ def _refresh_metadata(job_id, item_id, platform, url, scratch):
 def _progress_sink(job_id):
     last_write = 0.0
     last_stage = None
+    last_download_log = float("-inf")
+    last_format = None
+
     def update(stage, details):
-        nonlocal last_write, last_stage
+        nonlocal last_write, last_stage, last_download_log, last_format
         now = time.monotonic()
-        if stage == last_stage and now - last_write < 1 and details.get("percent") != 100:
+        if (stage == last_stage and now - last_write < 1
+                and not details.get("download_finished")
+                and not (stage == "transcribing" and details.get("percent") == 100)):
             return
         last_write, last_stage = now, stage
         with SessionLocal() as db:
@@ -388,6 +407,21 @@ def _progress_sink(job_id):
             job.stage = stage
             job.lease_expires_at = utcnow() + timedelta(seconds=LEASE_SECONDS)
             db.commit()
+        if stage in ("retrying_asr", "asr_failed"):
+            logger.warning(
+                "job %s %s offset=%s duration=%s reason=%s retry=%s delay=%s",
+                job_id, stage, details.get("offset_seconds"), details.get("chunk_seconds"),
+                details.get("reason"), details.get("retry"), details.get("retry_delay"),
+            )
+        if stage == "downloading" and details.get("downloaded_bytes"):
+            format_id = details.get("format_id")
+            if format_id != last_format or now - last_download_log >= 30 or details.get("download_finished"):
+                logger.info(
+                    "job %s download format=%s cdn=%s bytes=%s/%s speed_Bps=%s eta_s=%s",
+                    job_id, format_id, details.get("cdn"), details["downloaded_bytes"],
+                    details.get("total_bytes"), details.get("speed"), details.get("eta"),
+                )
+                last_download_log, last_format = now, format_id
     return update
 
 
@@ -681,6 +715,8 @@ def execute_job(job_id: str) -> None:
         if job is None:
             return
         kind = job.kind
+        logger.info("job %s started item=%s kind=%s attempt=%s/%s",
+                    job_id, job.item_id, kind, job.attempts, job.max_attempts)
     stopped = threading.Event()
     def heartbeat():
         while not stopped.wait(min(30, max(1, LEASE_SECONDS / 3))):

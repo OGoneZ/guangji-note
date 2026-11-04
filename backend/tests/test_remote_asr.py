@@ -177,6 +177,45 @@ def test_retry_reuses_completed_parts_after_server_error(tmp_path, monkeypatch):
     assert result.segments[1].start == 300
 
 
+def test_temp_asr_recovers_after_disconnect_without_resending_finished_parts(tmp_path, monkeypatch):
+    from app.services.processing_progress import reporting
+    from app.transcriber import remote_asr
+
+    audio = tmp_path / "audio.wav"
+    audio.write_bytes(b"audio")
+    monkeypatch.setenv("REMOTE_ASR_CHUNK_SECONDS", "60")
+    monkeypatch.setenv("REMOTE_ASR_TIMESTAMPS", "false")
+    monkeypatch.setattr(remote_asr.ffmpeg, "probe", lambda _: {"format": {"duration": "120"}})
+    delays = []
+    monkeypatch.setattr(remote_asr.time, "sleep", delays.append)
+    adapter = RemoteASRTranscriber(url="https://asr.example/v1/audio/transcriptions/temp")
+    calls = []
+    events = []
+
+    def encode(source, target, offset, duration):
+        target.write_bytes(str(offset).encode())
+        return target
+
+    def upload(part):
+        calls.append(float(part.read_bytes()))
+        if len(calls) == 2:
+            raise httpx.RemoteProtocolError("disconnected")
+        if len(calls) == 3:
+            raise httpx.HTTPStatusError("restarting", request=httpx.Request("POST", adapter.url),
+                                       response=httpx.Response(502))
+        return {"text": "转写内容"}
+
+    monkeypatch.setattr(adapter, "_audio_part", encode)
+    monkeypatch.setattr(adapter, "_upload", upload)
+    with reporting(lambda stage, details: events.append((stage, details))):
+        result = adapter.transcript(audio, cache_dir=tmp_path / "cache")
+
+    assert calls == [0, 60, 60, 60]
+    assert delays == [3, 8]
+    assert [data["completed_seconds"] for stage, data in events if stage == "retrying_asr"] == [60, 60]
+    assert [(part.start, part.end) for part in result.segments] == [(0, 60), (60, 120)]
+
+
 @pytest.mark.parametrize('explicit_warning', [False, True])
 def test_requested_timestamps_accept_only_explicit_alignment_failure(tmp_path, monkeypatch, explicit_warning):
     from app.transcriber import remote_asr

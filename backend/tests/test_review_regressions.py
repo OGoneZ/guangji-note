@@ -99,7 +99,8 @@ def test_fresh_archive_and_note_complete_from_empty_content(client, monkeypatch,
     assert manifest['files']['media/video.mp4']['sha256'] == archive_service.sha256_of(video)
 
 
-def test_note_waits_for_running_transcript_and_recovers_after_dependency_failure(client, monkeypatch, provider):
+@pytest.mark.parametrize("retry_kind", ["note", "transcript"])
+def test_note_waits_for_running_transcript_and_recovers_after_dependency_failure(client, monkeypatch, provider, retry_kind):
     response = client.post('/api/library/items', json={'url': URL, 'note': True})
     item_id = response.json()['data']['item']['id']
     with SessionLocal() as db:
@@ -118,7 +119,8 @@ def test_note_waits_for_running_transcript_and_recovers_after_dependency_failure
         parent_id = parent.id
     monkeypatch.setattr(transcript_service, 'platform_subtitles', lambda *_: text())
     monkeypatch.setattr(note_service, 'GPTFactory', _fake_gpt('# 恢复笔记'))
-    assert client.post(f'/api/library/jobs/{parent_id}/retry').status_code == 200
+    retry_id = parent_id if retry_kind == "note" else child_id
+    assert client.post(f'/api/library/jobs/{retry_id}/retry').status_code == 200
     drain()
     assert client.get(f'/api/library/items/{item_id}').json()['data']['note_status'] == 'ready'
 

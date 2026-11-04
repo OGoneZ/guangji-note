@@ -18,9 +18,13 @@ def test_download_reports_measured_progress_without_metadata_leak(tmp_path):
     with reporting(lambda stage, details: events.append((stage, details))):
         archive_service._download_progress(tmp_path)({
             'downloaded_bytes': 50, 'total_bytes': 200, 'speed': 10, 'eta': 15,
-            'info_dict': {'title': '真实标题', 'uploader': '作者', 'duration': 100, 'cookie': 'private'},
+            'info_dict': {'title': '真实标题', 'uploader': '作者', 'duration': 100, 'cookie': 'private',
+                          'format_id': '30080', 'url': 'https://cdn.example/video?token=private'},
         })
     assert events[0][1]['percent'] == 25
+    assert events[0][1]['format_id'] == '30080'
+    assert events[0][1]['cdn'] == 'cdn.example'
+    assert 'token=private' not in json.dumps(events)
     metadata = json.loads((tmp_path / 'source.json').read_text())
     assert metadata['title'] == '真实标题'
     assert 'cookie' not in metadata

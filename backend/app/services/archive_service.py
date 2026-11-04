@@ -111,8 +111,15 @@ def _download_progress(output_dir: Path):
         report("downloading", downloaded_bytes=downloaded, total_bytes=total,
                percent=round(min(100, 100 * downloaded / total), 1) if total else None,
                speed=event.get("speed"), eta=event.get("eta"),
+               format_id=info.get("format_id"), cdn=urlparse(info.get("url") or "").hostname,
+               download_finished=event.get("status") == "finished",
                message="正在下载音视频文件", metadata=metadata)
     return update
+
+
+def _postprocess_progress(event):
+    if event.get("status") == "started" and event.get("postprocessor") == "Merger":
+        report("merging", message="正在合并音视频")
 
 
 def download_media(platform: str, url: str, output_dir: Path, max_height: int | None = None) -> Path:
@@ -120,11 +127,11 @@ def download_media(platform: str, url: str, output_dir: Path, max_height: int | 
     try:
         options = _ydl_options(platform, output_dir, max_height)
         options["progress_hooks"] = [_download_progress(output_dir)]
+        options["postprocessor_hooks"] = [_postprocess_progress]
         with yt_dlp.YoutubeDL(options) as ydl:
             info = ydl.extract_info(url, download=True)
             metadata = source_metadata(info)
             (output_dir / "source.json").write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
-            report("merging", message="正在合并音视频", metadata=metadata)
     except Exception as exc:  # yt-dlp raises DownloadError and friends
         raise ArchiveError("download_failed", f"下载原始内容失败：{exc}", retryable=True) from exc
 
