@@ -8,6 +8,8 @@ export interface AiProviderInfo {
   enabled: boolean
   configured: boolean
   models: string[]
+  base_url: string
+  model_details?: { id: number; model_name: string; provider_id: string }[]
 }
 
 export interface AiSettings {
@@ -19,6 +21,8 @@ export interface AiSettings {
     type: string
     whisper_model_size: string
     available_types: { value: string; label: string }[]
+    whisper_model_sizes?: string[]
+    remote?: RemoteAsrConfig
   }
   ready: boolean
 }
@@ -33,11 +37,13 @@ export const patchAiSettings = (patch: {
   request.patch('/settings/ai', patch)
 
 export const createProvider = (payload: {
-  name: string
-  type: string
+  name?: string
+  type?: string
   base_url: string
   api_key: string
   model_name?: string
+  model_names?: string[]
+  set_default?: boolean
 }): Promise<{ id: string; name: string; configured: boolean; models: string[] }> =>
   request.post('/settings/providers', payload, { suppressToast: true })
 
@@ -56,7 +62,7 @@ export const clearPlatformCookie = (platform: string): Promise<PlatformStatus> =
 
 export const updateProvider = (
   providerId: string,
-  payload: { base_url?: string; api_key?: string; enabled?: boolean }
+  payload: { name?: string; base_url?: string; api_key?: string; enabled?: boolean; model_names?: string[]; model_name?: string; set_default?: boolean }
 ): Promise<{ id: string; name: string; configured: boolean; models: string[] }> =>
   request.patch(`/settings/providers/${providerId}`, payload, { suppressToast: true })
 
@@ -82,6 +88,7 @@ export interface TranscriberModelRow {
   downloaded: boolean
   downloading: boolean
   failed: boolean
+  error?: string
 }
 
 export const getTranscriberModels = (): Promise<{ models: TranscriberModelRow[]; mlx_whisper?: TranscriberModelRow[] }> =>
@@ -101,6 +108,7 @@ export const downloadTranscriberModel = (
 export const saveTranscriberSettings = (payload: {
   transcriber_type: string
   whisper_model_size?: string
+  remote?: RemoteAsrConfig
 }): Promise<{ type: string; whisper_model_size: string }> =>
   request.put('/settings/transcriber', payload, { suppressToast: true })
 
@@ -111,3 +119,42 @@ export interface RuntimeStatus {
 
 export const getRuntimeStatus = (): Promise<RuntimeStatus> =>
   request.get('/settings/status', { suppressToast: true })
+
+export interface RemoteAsrConfig {
+  url: string
+  api_key?: string
+  api_key_configured?: boolean
+  clear_api_key?: boolean
+  protocol: 'custom' | 'openai'
+  model: string
+  language: string
+  timeout: number
+  timestamps: boolean
+  diarization: boolean
+  trust_env: boolean
+  chunk_seconds: number
+  max_upload_bytes: number
+}
+
+export const remoteAsrDefaults: RemoteAsrConfig = {
+  url: '', api_key: '', protocol: 'custom', model: '', language: '', timeout: 1800,
+  timestamps: false, diarization: false, trust_env: true, chunk_seconds: 60, max_upload_bytes: 8388608,
+}
+
+export interface ProviderProbe {
+  provider_id?: string
+  base_url: string
+  api_key: string
+  model_name?: string
+}
+export const discoverProviderModels = (draft: ProviderProbe): Promise<{ models: string[] }> =>
+  request.post('/settings/providers/discover', draft, { suppressToast: true, timeout: 25000 })
+export const testProviderModel = (draft: ProviderProbe): Promise<{ tested: boolean; model: string }> =>
+  request.post('/settings/providers/test', draft, { suppressToast: true, timeout: 25000 })
+export const deleteProvider = (id: string): Promise<unknown> => request.delete(`/settings/providers/${id}`, { suppressToast: true })
+export const testRemoteAsr = (config: RemoteAsrConfig, audio: File): Promise<{ text: string; timestamps_available: boolean }> => {
+  const data = new FormData()
+  data.append('config', JSON.stringify(config))
+  data.append('audio', audio)
+  return request.post('/settings/transcriber/test', data, { suppressToast: true, timeout: 65000 })
+}

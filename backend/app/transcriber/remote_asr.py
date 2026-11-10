@@ -61,18 +61,23 @@ def _speaker_labels(segments, turns, duration):
 
 
 class RemoteASRTranscriber(Transcriber):
-    def __init__(self, url=None, timeout=None, trust_env=None, cache_dir=None):
+    def __init__(self, url=None, timeout=None, trust_env=None, cache_dir=None, remote_config=None):
+        from app.services.transcriber_config_manager import TranscriberConfigManager
+        config = dict(remote_config) if remote_config is not None else TranscriberConfigManager.remote_defaults()
         self.cache_dir = Path(cache_dir) if cache_dir else None
-        self.url = url or os.environ.get("REMOTE_ASR_URL", "")
+        self.url = url or config["url"]
         if not self.url.startswith(("https://", "http://")):
-            raise ValueError("REMOTE_ASR_URL must be an HTTP(S) transcription endpoint")
-        self.timeout = float(timeout or os.getenv("REMOTE_ASR_TIMEOUT", "1800"))
-        self.timestamps = os.getenv("REMOTE_ASR_TIMESTAMPS", "false").lower() == "true"
-        self.language = os.getenv("REMOTE_ASR_LANGUAGE", "").strip()
-        self.trust_env = (
-            os.getenv("REMOTE_ASR_TRUST_ENV", "true").lower() == "true"
-            if trust_env is None else trust_env
-        )
+            raise ValueError("请先在设置 → 语音转写中填写服务地址")
+        self.timeout = float(timeout or config["timeout"])
+        self.timestamps = config["timestamps"]
+        self.language = config["language"].strip()
+        self.trust_env = config["trust_env"] if trust_env is None else trust_env
+        self.api_key = config["api_key"]
+        self.protocol = config["protocol"]
+        self.model = config["model"]
+        self.diarization = config["diarization"] and self.protocol == "custom"
+        self.max_upload_bytes = config["max_upload_bytes"]
+        self.chunk_seconds = config["chunk_seconds"]
 
     @staticmethod
     def parse_response(data, duration=None):
@@ -109,9 +114,15 @@ class RemoteASRTranscriber(Transcriber):
 
     def _upload(self, audio):
         headers = {}
-        if os.getenv("REMOTE_ASR_API_KEY"):
-            headers["Authorization"] = "Bearer " + os.environ["REMOTE_ASR_API_KEY"]
+        if self.api_key:
+            headers["Authorization"] = "Bearer " + self.api_key
         fields = {"timestamps": str(self.timestamps).lower(), "normalize_numbers": "false"}
+        if self.protocol == "openai":
+            fields = {"model": self.model, "response_format": "verbose_json" if self.timestamps else "json"}
+            if self.timestamps:
+                fields["timestamp_granularities[]"] = "segment"
+        elif self.model:
+            fields["model"] = self.model
         if self.language:
             fields["language"] = self.language
         with httpx.Client(trust_env=self.trust_env,
@@ -157,14 +168,13 @@ class RemoteASRTranscriber(Transcriber):
         return target
 
     def _label_speakers(self, audio, segments, duration, folder, num_speakers):
-        setting = os.getenv("REMOTE_ASR_DIARIZATION", "false").lower()
-        if setting != "true" or not segments or duration > 3600:
+        if not self.diarization or not segments or duration > 3600:
             return
         base = urlsplit(self.url)
         endpoint = urlunsplit((base.scheme, base.netloc, "/v1/audio/diarizations", "", ""))
         report("diarizing", message="正在区分发言者")
         headers = {}
-        if token := os.getenv("REMOTE_ASR_API_KEY"):
+        if token := self.api_key:
             headers["Authorization"] = "Bearer " + token
         try:
             encoded = self._audio_part(audio, folder / "speakers.mp3", 0, duration)
@@ -191,8 +201,8 @@ class RemoteASRTranscriber(Transcriber):
         duration = float(ffmpeg.probe(str(audio))["format"]["duration"])
         if not math.isfinite(duration) or duration <= 0:
             raise ValueError("Audio duration must be positive and finite")
-        max_bytes = max(128 * 1024, int(os.getenv("REMOTE_ASR_MAX_UPLOAD_BYTES", str(8 * 1024 * 1024))))
-        chunk_seconds = max(30.0, float(os.getenv("REMOTE_ASR_CHUNK_SECONDS", "60")))
+        max_bytes = max(128 * 1024, int(self.max_upload_bytes))
+        chunk_seconds = max(30.0, float(self.chunk_seconds))
         cache_root = None
         cache_dir = Path(cache_dir) if cache_dir else self.cache_dir
         if cache_dir:
@@ -200,7 +210,7 @@ class RemoteASRTranscriber(Transcriber):
             with audio.open("rb") as source:
                 for block in iter(lambda: source.read(1024 * 1024), b""):
                     digest.update(block)
-            digest.update(f"{self.url}|{self.timestamps}|{self.language}|normalize_numbers=false".encode())
+            digest.update(f"{self.url}|{self.protocol}|{self.model}|{self.timestamps}|{self.language}|normalize_numbers=false".encode())
             cache_root = cache_dir / digest.hexdigest()
             cache_root.mkdir(parents=True, exist_ok=True)
         results = []

@@ -126,18 +126,18 @@ const item = {
 
     failing = '/settings/ai'; await page.goto(base + '/settings');
     await retry('AI 配置').waitFor();
-    assert.equal(await page.getByRole('button', { name: '添加提供商与模型' }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: '添加模型服务' }).count(), 0);
     failing = ''; await retry('AI 配置').click();
-    await page.getByRole('button', { name: '添加提供商与模型' }).waitFor();
+    await page.getByRole('button', { name: '添加模型服务' }).waitFor();
     await page.getByRole('button', { name: '下载', exact: true }).click();
     await page.getByText('已下载', { exact: true }).waitFor();
     assert.ok(downloadReads >= 3, 'download status refreshes to completion without a page reload');
     failing = '/settings/ai';
-    await page.getByRole('combobox', { name: 'Whisper 模型规格' }).click();
-    await page.getByRole('option', { name: 'base', exact: true }).click();
-    await retry('AI 配置更新失败').waitFor();
-    assert.equal(await page.getByRole('button', { name: '添加提供商与模型' }).isDisabled(), true);
-    failing = ''; await retry('AI 配置更新失败').click();
+    await page.getByRole('combobox', { name: 'Whisper 模型规格' }).selectOption('base');
+    await page.getByRole('button', { name: '保存转写配置' }).click();
+    await retry('AI 配置').waitFor();
+    assert.equal(await page.getByRole('button', { name: '添加模型服务' }).isDisabled(), true);
+    failing = ''; await retry('AI 配置').click();
     await page.waitForFunction(() => !document.querySelector('#ai fieldset')?.disabled);
     failing = '/preferences'; await page.reload();
     await retry('收藏偏好').waitFor();

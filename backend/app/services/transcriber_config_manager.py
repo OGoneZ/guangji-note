@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Optional, Dict, Any
 
@@ -21,8 +22,36 @@ class TranscriberConfigManager:
             return {}
 
     def _write(self, data: Dict[str, Any]):
-        with self.path.open("w", encoding="utf-8") as f:
+        # Atomic replacement prevents a concurrent reader observing partial JSON.
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent, delete=False) as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
+            temporary = Path(f.name)
+        temporary.chmod(0o600)
+        temporary.replace(self.path)
+
+    @staticmethod
+    def remote_defaults() -> Dict[str, Any]:
+        return {
+            "url": os.getenv("REMOTE_ASR_URL", ""),
+            "api_key": os.getenv("REMOTE_ASR_API_KEY", ""),
+            "protocol": os.getenv("REMOTE_ASR_PROTOCOL", "custom"),
+            "model": os.getenv("REMOTE_ASR_MODEL", ""),
+            "timeout": float(os.getenv("REMOTE_ASR_TIMEOUT", "1800")),
+            "language": os.getenv("REMOTE_ASR_LANGUAGE", ""),
+            "timestamps": os.getenv("REMOTE_ASR_TIMESTAMPS", "false").lower() == "true",
+            "diarization": os.getenv("REMOTE_ASR_DIARIZATION", "false").lower() == "true",
+            "trust_env": os.getenv("REMOTE_ASR_TRUST_ENV", "true").lower() == "true",
+            "max_upload_bytes": int(os.getenv("REMOTE_ASR_MAX_UPLOAD_BYTES", str(8 * 1024 * 1024))),
+            "chunk_seconds": float(os.getenv("REMOTE_ASR_CHUNK_SECONDS", "60")),
+        }
+
+    def remote_config(self) -> Dict[str, Any]:
+        return {**self.remote_defaults(), **self._read().get("remote", {})}
+
+    def public_remote_config(self) -> Dict[str, Any]:
+        config = self.remote_config()
+        key = config.pop("api_key", "")
+        return {**config, "api_key_configured": bool(key), "configured": bool(config["url"])}
 
     def get_config(self) -> Dict[str, Any]:
         """获取当前转写器配置，fallback 到环境变量默认值。
@@ -47,12 +76,15 @@ class TranscriberConfigManager:
         self,
         transcriber_type: str,
         whisper_model_size: Optional[str] = None,
+        remote: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """更新转写器配置并持久化。"""
         data = self._read()
         data["transcriber_type"] = transcriber_type
         if whisper_model_size is not None:
             data["whisper_model_size"] = whisper_model_size
+        if remote is not None:
+            data["remote"] = remote
         self._write(data)
         return self.get_config()
 

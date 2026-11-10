@@ -124,6 +124,7 @@ def transcribe(item: LibraryItem, platform: str, url: str, *, num_speakers: int 
             transcriber = get_transcriber(
                 transcriber_type=config.get("transcriber_type"),
                 model_size=config.get("whisper_model_size"),
+                **({"remote_config": TranscriberConfigManager().remote_config()} if config.get("transcriber_type") == "remote-asr" else {}),
             )
             report("transcribing", message="正在进行语音识别")
             if isinstance(transcriber, RemoteASRTranscriber):

@@ -65,7 +65,7 @@ def _first_model_name(db: Session, provider_id: str) -> str:
     for row in rows:
         if str(row.provider_id) in {str(item) for item in wanted}:
             return row.model_name or ""
-    return rows[0].model_name or ""
+    return ""
 
 
 def resolve_model(
@@ -76,39 +76,31 @@ def resolve_model(
     """Explicit choice wins, then the saved defaults, then the first provider."""
     from app.services.library_service import read_preferences
 
-    if not provider_id or not model_name:
-        preferences = read_preferences(db)
-        provider_id = provider_id or (preferences.get("note_provider_id") or None)
-        model_name = model_name or (preferences.get("note_model_name") or None)
+    preferences = read_preferences(db)
+    explicit_provider = provider_id
+    provider_id = provider_id or (preferences.get("note_provider_id") or None)
+    if not model_name and (not explicit_provider or explicit_provider == preferences.get("note_provider_id")):
+        model_name = preferences.get("note_model_name") or None
 
+    from app.db.models.providers import Provider
+    from app.db.models.models import Model
+
+    candidates = db.query(Provider).filter(Provider.enabled == 1).order_by(Provider.name).all()
     provider = None
-    if provider_id:
-        provider = ProviderService.get_provider_by_id(provider_id)
-        if provider is None:
-            raise NoteError("provider_not_found", "选择的模型提供商不存在", retryable=False)
-    else:
-        from app.db.provider_dao import get_enabled_providers
-
-        for candidate in get_enabled_providers() or []:
-            provider = ProviderService.provider_to_dict(candidate)
-            if provider:
-                break
-    if provider is None:
-        raise NoteError(
-            "provider_not_configured",
-            "还没有配置可用的 AI 模型，请先在设置中添加提供商",
-            retryable=False,
-        )
-
     chosen = model_name or ""
-    if not chosen:
-        chosen = _first_model_name(db, provider["id"])
-    if not chosen:
-        raise NoteError(
-            "model_not_configured",
-            "这个提供商还没有可用模型，请先在设置中添加模型",
-            retryable=False,
-        )
+    for candidate in candidates:
+        if provider_id and str(candidate.id) != str(provider_id):
+            continue
+        if not (candidate.api_key or "").strip():
+            continue
+        names = [row.model_name for row in db.query(Model).all() if str(row.provider_id) == str(candidate.id)]
+        if not names or (chosen and chosen not in names):
+            continue
+        provider = ProviderService.provider_to_dict(candidate)
+        chosen = chosen or names[0]
+        break
+    if provider is None:
+        raise NoteError("model_not_configured", "所选模型服务未启用、缺少密钥或模型不可用，请到设置 → 模型服务检查", retryable=False)
 
     config = ModelConfig(
         api_key=provider["api_key"],

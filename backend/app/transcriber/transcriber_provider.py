@@ -85,7 +85,7 @@ def get_mlx_whisper_transcriber(model_size="base"):
     return _init_transcriber(TranscriberType.MLX_WHISPER, MLXWhisperTranscriber, model_size=model_size)
 
 # 通用入口
-def get_transcriber(transcriber_type="fast-whisper", model_size=None, device="cuda"):
+def get_transcriber(transcriber_type="fast-whisper", model_size=None, device="cuda", remote_config=None):
     """
     获取指定类型的转录器实例
 
@@ -113,9 +113,10 @@ def get_transcriber(transcriber_type="fast-whisper", model_size=None, device="cu
         from app.transcriber.remote_asr import RemoteASRTranscriber
         return _init_transcriber(
             TranscriberType.REMOTE_ASR, RemoteASRTranscriber,
-            url=os.getenv("REMOTE_ASR_URL", ""),
-            timeout=float(os.getenv("REMOTE_ASR_TIMEOUT", "1800")),
-            trust_env=os.getenv("REMOTE_ASR_TRUST_ENV", "true").lower() == "true",
+            remote_config=tuple(sorted(remote_config.items())) if remote_config is not None else None,
+            url=remote_config["url"] if remote_config is not None else os.getenv("REMOTE_ASR_URL", ""),
+            timeout=remote_config["timeout"] if remote_config is not None else float(os.getenv("REMOTE_ASR_TIMEOUT", "1800")),
+            trust_env=remote_config["trust_env"] if remote_config is not None else os.getenv("REMOTE_ASR_TRUST_ENV", "true").lower() == "true",
         )
 
     if transcriber_enum == TranscriberType.FAST_WHISPER:

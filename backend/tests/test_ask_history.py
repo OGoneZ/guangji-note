@@ -30,7 +30,7 @@ def provider():
         db.query(Provider).delete()
         db.add(Provider(id="p1", name="测试提供商", logo="", type="openai",
                         api_key="sk-test", base_url="https://example.invalid/v1", enabled=1))
-        db.add(Model(provider_id=1, model_name="test-model"))
+        db.add(Model(provider_id="p1", model_name="test-model"))
         db.commit()
     return "p1"
 

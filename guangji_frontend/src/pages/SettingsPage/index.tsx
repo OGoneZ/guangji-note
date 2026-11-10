@@ -10,6 +10,7 @@ import { getFacets, getPreferences, getStorage, updatePreferences } from '@/serv
 import { queryKeys } from '@/lib/queryClient'
 import { useViewPreferences } from '@/hooks/useViewPreferences'
 import AiSection from './components/AiSection'
+import TranscriberSection from './components/TranscriberSection'
 import PlatformSection from './components/PlatformSection'
 import StatusSection from './components/StatusSection'
 
@@ -177,6 +178,7 @@ export default function SettingsPage() {
         </section>
 
         <AiSection />
+        <TranscriberSection />
 
         <PlatformSection />
 

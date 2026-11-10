@@ -91,3 +91,21 @@ def test_remote_asr_selection_passes_endpoint_without_loading_whisper(monkeypatc
     assert result.config["url"] == "https://asr.example/v1/audio/transcriptions"
     assert result.config["trust_env"] is False
     assert provider._transcribers[provider.TranscriberType.FAST_WHISPER] is None
+
+
+def test_saved_remote_configuration_rebuilds_cached_adapter(monkeypatch):
+    provider = _load_provider(monkeypatch)
+
+    class Remote:
+        def __init__(self, **kwargs):
+            self.config = dict(kwargs['remote_config'])
+
+    _stub(monkeypatch, 'app.transcriber.remote_asr', RemoteASRTranscriber=Remote)
+    first_config = {'url': 'https://saved.example/transcribe', 'timeout': 60, 'trust_env': False, 'api_key': 'old', 'model': 'one'}
+    first = provider.get_transcriber('remote-asr', remote_config=first_config)
+    same = provider.get_transcriber('remote-asr', remote_config=first_config)
+    second = provider.get_transcriber('remote-asr', remote_config={**first_config, 'api_key': 'new', 'model': 'two'})
+    assert same is first
+    assert second is not first
+    assert second.config['api_key'] == 'new'
+    assert second.config['model'] == 'two'
