@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Archive, Clock, FolderPlus, Grid2x2, ListChecks, Settings, Star, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import type { LibraryFacets } from '@/types/library'
+import BrandLogo from '@/components/BrandLogo'
 
 export type LibraryNav =
   | { type: 'all' | 'later' | 'starred' | 'archived' }
@@ -54,13 +55,7 @@ export default function LibrarySidebar({
   return (
     <aside className="flex h-full w-[220px] shrink-0 flex-col border-r border-line bg-shell px-3 py-6">
       <div className="flex items-center gap-2.5 px-2 pb-7">
-        <span className="grid h-10 w-9 place-items-center rounded-[10px] bg-ink font-display text-[22px] text-[#eaf1e5]">
-          记
-        </span>
-        <div className="leading-tight">
-          <div className="text-[20px] font-semibold tracking-[2px] text-ink">广记</div>
-          <div className="text-[10px] tracking-[1px] text-muted">YOUR LIBRARY</div>
-        </div>
+        <BrandLogo size={40} subtitle />
       </div>
 
       <nav className="flex flex-col gap-0.5" aria-label="收藏导航">

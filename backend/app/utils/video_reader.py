@@ -20,9 +20,10 @@ class VideoReader:
                  unit_width=960,
                  unit_height=540,
                  save_quality=90,
-                 font_path="fonts/arial.ttf",
+                 font_path=None,
                  frame_dir=None,
-                 grid_dir=None):
+                 grid_dir=None,
+                 font_size=48):
         self.video_path = video_path
         self.grid_size = grid_size
         self.frame_interval = frame_interval
@@ -34,6 +35,7 @@ class VideoReader:
         self.grid_dir = grid_dir or get_app_dir("grid_output")
         print(f"视频路径：{video_path}",self.frame_dir,self.grid_dir)
         self.font_path = font_path
+        self.font_size = font_size
 
     @staticmethod
     def _calculate_file_md5(file_path: str) -> str:
@@ -111,9 +113,17 @@ class VideoReader:
         group_size = self.grid_size[0] * self.grid_size[1]
         return [image_files[i:i + group_size] for i in range(0, len(image_files), group_size)]
 
+    def _timestamp_font(self):
+        if self.font_path:
+            try:
+                return ImageFont.truetype(self.font_path, self.font_size)
+            except (OSError, ValueError):
+                logger.warning("自定义时间戳字体不可用，改用 Pillow 内置字体")
+        return ImageFont.load_default(size=self.font_size)
+
     def concat_images(self, image_paths: list[str], name: str) -> str:
         os.makedirs(self.grid_dir, exist_ok=True)
-        font = ImageFont.truetype(self.font_path, 48) if os.path.exists(self.font_path) else ImageFont.load_default()
+        font = self._timestamp_font()
         images = []
 
         for path in image_paths:

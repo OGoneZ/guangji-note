@@ -4,11 +4,12 @@ A real 公众号 page is 2–3 MB of inline CSS/JS, which is too heavy to commit
 every label. What the extractor actually reads is a narrow slice: the meta
 tags, ``#js_content``, the title/account nodes and a handful of inline
 constants. This script keeps exactly those and verifies the reduced page
-extracts to the same blocks as the original.
+extracts to the same blocks as the original. It does not anonymize the text or
+account metadata: keep outputs in ignored local storage, not public fixtures.
 
 Usage::
 
-    python scripts/wechat_make_fixture.py SOURCE.html backend/tests/fixtures/wechat/NAME.html
+    python scripts/wechat_make_fixture.py SOURCE.html .local/wechat/reduced.html
 """
 
 from __future__ import annotations

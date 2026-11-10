@@ -24,10 +24,14 @@ function toParams(filters: LibraryFilters): Record<string, string | number | boo
 }
 
 export const listItems = (filters: LibraryFilters): Promise<LibraryPage> =>
-  request.get('/library/items', { params: toParams(filters) })
+  request.get('/library/items', { params: toParams(filters), suppressToast: true })
 
 export const getItem = (id: string): Promise<ContentItemDetail> =>
-  request.get(`/library/items/${id}`)
+  request.get(`/library/items/${id}`, { suppressToast: true })
+
+export const previewCollection = (url: string): Promise<{
+  kind: string; platform: string; url: string; existing: ContentItemDetail | null
+}> => request.post('/library/items/preview', { url }, { suppressToast: true })
 
 export const createItem = (input: CreateItemInput): Promise<CreateItemResult> =>
   request.post('/library/items', input, { suppressToast: true })
@@ -51,7 +55,7 @@ export const saveProgress = (id: string, payload: ProgressPayload) =>
   request.put(`/library/items/${id}/progress`, progressEvent(payload))
 
 export const savePersonalNote = (id: string, content: string) =>
-  request.put(`/library/items/${id}/note`, { content })
+  request.put(`/library/items/${id}/note`, { content }, { suppressToast: true })
 
 export const getFacets = (): Promise<LibraryFacets> => request.get('/library/facets')
 
@@ -81,6 +85,7 @@ export interface ArchiveJob {
   }
   id: string
   item_id: string
+  item_title?: string
   kind: string
   status: 'queued' | 'running' | 'ready' | 'failed' | 'canceled'
   stage: string
@@ -104,7 +109,15 @@ export const listItemAssets = (
 > => request.get(`/library/items/${id}/assets`)
 
 export const listJobs = (itemId = ''): Promise<ArchiveJob[]> =>
-  request.get('/library/jobs', { params: itemId ? { item_id: itemId } : {} })
+  request.get('/library/jobs', { params: itemId ? { item_id: itemId, current: true } : {}, suppressToast: true })
+
+export type QueueTab = 'active' | 'attention' | 'history'
+
+export const getQueue = (tab: QueueTab, offset = 0): Promise<{
+  jobs: ArchiveJob[]
+  counts: Record<QueueTab, number>
+  next_offset: number | null
+}> => request.get('/library/queue', { params: { tab, offset }, suppressToast: true })
 
 export const retryJob = (jobId: string): Promise<ArchiveJob> =>
   request.post(`/library/jobs/${jobId}/retry`, undefined, { suppressToast: true })
@@ -150,6 +163,7 @@ export interface NoteVersionSummary {
   style: string
   created_at: string | null
   preview: string
+  is_default: boolean
 }
 
 export interface NoteVersion {
@@ -189,6 +203,9 @@ export const startTranscript = (id: string, numSpeakers?: number) =>
 
 export const listNotes = (id: string): Promise<NoteVersionSummary[]> =>
   request.get(`/library/items/${id}/notes`, { suppressToast: true })
+
+export const setDefaultNote = (id: string, versionId: string): Promise<NoteVersionSummary[]> =>
+  request.put(`/library/items/${id}/notes/${versionId}/default`, {}, { suppressToast: true })
 
 export const getNote = (id: string, versionId: string): Promise<NoteVersion> =>
   request.get(`/library/items/${id}/notes/${versionId}`, { suppressToast: true })
@@ -255,7 +272,7 @@ export interface LibraryPreferences {
   note_model_name: string
 }
 
-export const getPreferences = (): Promise<LibraryPreferences> => request.get('/library/preferences')
+export const getPreferences = (): Promise<LibraryPreferences> => request.get('/library/preferences', { suppressToast: true })
 
 export const updatePreferences = (
   patch: Partial<LibraryPreferences>
@@ -265,9 +282,12 @@ export interface TrashPreview {
   items: number
   files: number
   bytes: number
+  snapshot: string
 }
 
-export const trashPreview = (): Promise<TrashPreview> => request.get('/library/trash/preview')
+export const trashPreview = (): Promise<TrashPreview> => request.get('/library/trash/preview', { suppressToast: true })
 
-export const purgeTrash = (): Promise<{ items: number; folders: number }> =>
-  request.post('/library/trash/purge?confirm=true', undefined, { suppressToast: true })
+export const purgeTrash = (snapshot: string): Promise<{ items: number; folders: number; remaining?: number }> =>
+  request.post('/library/trash/purge', undefined, {
+    params: { confirm: true, snapshot }, suppressToast: true,
+  })

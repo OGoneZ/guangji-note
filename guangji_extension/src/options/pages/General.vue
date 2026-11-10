@@ -1,70 +1,108 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { getProviders, ping } from '~/logic/api'
+import { computed, onMounted, ref, watch } from 'vue'
+import { getModelsByProvider, getProviders, ping } from '~/logic/api'
 import { settings, settingsReady } from '~/logic/storage'
-import { getModelsByProvider } from '~/logic/api'
-import { NOTE_FORMATS, NOTE_STYLES, type Model, type NoteFormat, type Provider } from '~/logic/types'
-import { watch } from 'vue'
-
-function toggleFormat(value: NoteFormat, checked: boolean) {
-  const cur = settings.value.formats || []
-  settings.value.formats = checked
-    ? Array.from(new Set([...cur, value]))
-    : cur.filter(v => v !== value)
-}
+import { type Model, NOTE_STYLES, type Provider } from '~/logic/types'
 
 const providers = ref<Provider[]>([])
 const models = ref<Model[]>([])
 const status = ref<{ kind: 'idle' | 'ok' | 'err', text: string }>({ kind: 'idle', text: '' })
 const loading = ref(false)
+const modelsLoading = ref(false)
+const modelsError = ref('')
+const loaded = ref(false)
+const modelsReady = ref(false)
+let initialized = false
+let modelRequest = 0
+let providerRequest = 0
+const canNote = computed(() => loaded.value && !loading.value && modelsReady.value && models.value.some(model => model.model_name === settings.value.modelName))
 
 async function refresh() {
+  const token = ++providerRequest
   loading.value = true
+  loaded.value = false
   status.value = { kind: 'idle', text: '' }
   try {
-    providers.value = (await getProviders()).filter(p => p.enabled === 1)
-    if (settings.value.providerId)
-      await refreshModels(settings.value.providerId)
-    status.value = { kind: 'ok', text: `已加载 ${providers.value.length} 个供应商` }
+    const rows = (await getProviders()).filter(provider => provider.enabled === 1 && provider.configured)
+    if (token !== providerRequest)
+      return
+    providers.value = rows
+    loaded.value = true
+    if (settings.value.providerId && !rows.some(provider => provider.id === settings.value.providerId)) {
+      settings.value.providerId = ''
+      settings.value.modelName = ''
+    }
+    await refreshModels(settings.value.providerId)
+    if (token === providerRequest)
+      status.value = { kind: 'ok', text: `已加载 ${providers.value.length} 个可用供应商` }
   }
   catch (e) {
-    status.value = { kind: 'err', text: `加载失败：${(e as Error).message}` }
-    providers.value = []
-    models.value = []
+    if (token === providerRequest)
+      status.value = { kind: 'err', text: `加载失败：${(e as Error).message}` }
   }
   finally {
-    loading.value = false
+    if (token === providerRequest)
+      loading.value = false
   }
 }
 
 async function refreshModels(providerId: string) {
+  const token = ++modelRequest
+  modelsReady.value = false
+  modelsError.value = ''
+  models.value = []
   if (!providerId) {
-    models.value = []
+    modelsLoading.value = false
     return
   }
+  modelsLoading.value = true
   try {
-    models.value = await getModelsByProvider(providerId)
+    const rows = await getModelsByProvider(providerId)
+    if (token !== modelRequest || settings.value.providerId !== providerId)
+      return
+    models.value = rows
+    modelsReady.value = true
+    if (!rows.some(model => model.model_name === settings.value.modelName))
+      settings.value.modelName = ''
   }
-  catch {
-    models.value = []
+  catch (e) {
+    if (token === modelRequest)
+      modelsError.value = `无法读取模型：${(e as Error).message}`
+  }
+  finally {
+    if (token === modelRequest)
+      modelsLoading.value = false
   }
 }
 
 async function testConnection() {
   status.value = { kind: 'idle', text: '正在测试…' }
   const ok = await ping()
-  status.value = ok
-    ? { kind: 'ok', text: '后端连通 ✓' }
-    : { kind: 'err', text: '无法连接后端，请检查地址、端口与 CORS' }
+  status.value = ok ? { kind: 'ok', text: '后端连通 ✓' } : { kind: 'err', text: '无法连接后端，请检查地址、端口与 CORS' }
 }
 
 watch(() => settings.value?.providerId, (id) => {
-  if (id)
-    refreshModels(id)
+  if (!initialized)
+    return
+  settings.value.modelName = ''
+  void refreshModels(id)
+}, { flush: 'sync' })
+watch(() => settings.value?.backendUrl, () => {
+  if (!initialized)
+    return
+  providerRequest++
+  modelRequest++
+  loaded.value = false
+  modelsReady.value = false
+  modelsLoading.value = false
+  loading.value = false
+  providers.value = []
+  models.value = []
+  status.value = { kind: 'idle', text: '地址已更改，请刷新供应商与模型。' }
 })
-
 onMounted(async () => {
   await settingsReady
+  initialized = true
   if (settings.value.backendUrl)
     await refresh()
 })
@@ -72,19 +110,26 @@ onMounted(async () => {
 
 <template>
   <div class="p-6 max-w-2xl">
-    <h1 class="text-xl font-bold mb-4">通用</h1>
+    <h1 class="text-xl font-bold mb-4">
+      通用
+    </h1>
 
     <section class="section-card">
-      <h2 class="font-semibold">后端地址</h2>
+      <h2 class="font-semibold">
+        后端地址
+      </h2>
       <div class="flex gap-2">
         <input v-model="settings.backendUrl" class="input flex-1" placeholder="http://localhost:8483">
-        <button class="btn-secondary" @click="testConnection">测试连通</button>
+        <button class="btn-secondary" @click="testConnection">
+          测试连通
+        </button>
         <button class="btn-secondary" :disabled="loading" @click="refresh">
           {{ loading ? '加载中…' : '刷新' }}
         </button>
       </div>
       <div
         v-if="status.text"
+        :role="status.kind === 'err' ? 'alert' : 'status'"
         class="text-xs"
         :class="{
           'text-green-700': status.kind === 'ok',
@@ -97,13 +142,19 @@ onMounted(async () => {
       <p class="text-xs text-gray-500">
         默认 http://localhost:8483 — 需要在该地址先跑起 广记 后端
       </p>
+      <label class="flex flex-col gap-1 text-sm">
+        收藏库网页地址（可选）
+        <input v-model="settings.libraryUrl" class="input" placeholder="留空时使用后端地址">
+      </label>
     </section>
 
     <section class="section-card">
-      <h2 class="font-semibold">默认供应商与模型</h2>
+      <h2 class="font-semibold">
+        默认供应商与模型
+      </h2>
       <label class="flex flex-col gap-1 text-sm">
         <span class="text-gray-600">供应商</span>
-        <select v-model="settings.providerId" class="input">
+        <select v-model="settings.providerId" class="input" :disabled="!loaded || loading">
           <option value="">— 选择供应商 —</option>
           <option v-for="p in providers" :key="p.id" :value="p.id">
             {{ p.name }} <span v-if="p.type === 'built-in'">(内置)</span>
@@ -112,90 +163,60 @@ onMounted(async () => {
       </label>
       <label class="flex flex-col gap-1 text-sm">
         <span class="text-gray-600">模型</span>
-        <select v-model="settings.modelName" class="input" :disabled="!settings.providerId">
+        <select v-model="settings.modelName" class="input" :disabled="!loaded || loading || !settings.providerId || modelsLoading || !modelsReady">
           <option value="">— 选择模型 —</option>
-          <option v-for="m in models" :key="m.id" :value="m.model_name">{{ m.model_name }}</option>
+          <option v-for="m in models" :key="m.model_name" :value="m.model_name">{{ m.model_name }}</option>
         </select>
-        <span v-if="settings.providerId && models.length === 0" class="text-xs text-amber-700">
+        <span v-if="modelsReady && settings.providerId && models.length === 0" class="text-xs text-amber-700">
           该供应商还没添加可用模型，去「模型供应商」页编辑
         </span>
       </label>
+      <p v-if="modelsLoading" role="status" class="text-xs text-gray-500">
+        读取模型…
+      </p>
+      <p v-if="modelsError" role="alert" class="text-xs text-red-600">
+        {{ modelsError }} <button class="btn-secondary" @click="refreshModels(settings.providerId)">
+          重试读取
+        </button>
+      </p>
     </section>
 
     <section class="section-card">
-      <h2 class="font-semibold">默认生成选项</h2>
+      <h2 class="font-semibold">
+        收藏默认设置
+      </h2>
+      <label class="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox" :checked="settings.archiveOnCollect ?? true"
+          @change="settings.archiveOnCollect = ($event.target as HTMLInputElement).checked"
+        >
+        保存本地副本
+      </label>
+      <label class="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox" :checked="canNote && (settings.noteOnCollect ?? true)" :disabled="!canNote"
+          @change="settings.noteOnCollect = ($event.target as HTMLInputElement).checked"
+        >
+        已选择模型时同时生成笔记
+      </label>
       <div class="grid grid-cols-2 gap-3 text-sm">
         <label class="flex flex-col gap-1">
-          <span class="text-gray-600">画质</span>
-          <select v-model="settings.quality" class="input">
-            <option value="fast">快速 (32k)</option>
-            <option value="medium">中等 (64k)</option>
-            <option value="slow">高质 (128k)</option>
+          <span>归档画质</span>
+          <select
+            :value="settings.archiveQuality ?? ''" class="input"
+            @change="settings.archiveQuality = ($event.target as HTMLSelectElement).value as typeof settings.archiveQuality"
+          >
+            <option value="">跟随服务端</option>
+            <option value="720p">720p</option>
+            <option value="1080p">1080p</option>
+            <option value="original">原始画质</option>
           </select>
         </label>
         <label class="flex flex-col gap-1">
-          <span class="text-gray-600">笔记风格</span>
+          <span>笔记风格</span>
           <select v-model="settings.style" class="input">
-            <option v-for="s in NOTE_STYLES" :key="s.value" :value="s.value">{{ s.label }}</option>
+            <option v-for="style in NOTE_STYLES" :key="style.value" :value="style.value">{{ style.label }}</option>
           </select>
-        </label>
-      </div>
-
-      <div class="flex flex-col gap-1 text-sm">
-        <span class="text-gray-600">输出形式（与 web 端 NoteForm 对齐）</span>
-        <div class="flex flex-wrap gap-x-4 gap-y-2">
-          <label v-for="f in NOTE_FORMATS" :key="f.value" class="flex items-center gap-2">
-            <input
-              type="checkbox"
-              :checked="(settings.formats || []).includes(f.value)"
-              @change="toggleFormat(f.value, ($event.target as HTMLInputElement).checked)"
-            >
-            {{ f.label }}
-          </label>
-        </div>
-      </div>
-
-      <label class="flex flex-col gap-1 text-sm">
-        <span class="text-gray-600">额外提示词（追加到 prompt 末尾）</span>
-        <textarea
-          v-model="settings.extras"
-          class="input resize-y"
-          rows="3"
-          placeholder="例如：重点关注游戏开发部分；保留所有专业术语原文"
-        />
-      </label>
-    </section>
-
-    <section class="section-card">
-      <h2 class="font-semibold">视频理解（多模态）</h2>
-      <p class="text-xs text-gray-500">
-        启用后会按抽帧间隔截取视频帧拼成网格图，连同字幕一起喂给视觉模型，提升画面相关问题的回答质量。
-        <strong class="text-amber-700">需要选择视觉模型</strong>（GPT-4o / Gemini / Claude 等），文字模型会忽略图片。
-      </p>
-      <label class="flex items-center gap-2 text-sm">
-        <input v-model="settings.video_understanding" type="checkbox">
-        启用视频理解
-      </label>
-      <div v-if="settings.video_understanding" class="grid grid-cols-3 gap-3 text-sm">
-        <label class="flex flex-col gap-1">
-          <span class="text-gray-600">抽帧间隔(秒, 1-30)</span>
-          <input v-model.number="settings.video_interval" type="number" min="1" max="30" class="input">
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-gray-600">拼图行 (1-10)</span>
-          <input
-            :value="settings.grid_size?.[0] ?? 2"
-            type="number" min="1" max="10" class="input"
-            @input="settings.grid_size = [Number(($event.target as HTMLInputElement).value) || 2, settings.grid_size?.[1] ?? 2]"
-          >
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-gray-600">拼图列 (1-10)</span>
-          <input
-            :value="settings.grid_size?.[1] ?? 2"
-            type="number" min="1" max="10" class="input"
-            @input="settings.grid_size = [settings.grid_size?.[0] ?? 2, Number(($event.target as HTMLInputElement).value) || 2]"
-          >
         </label>
       </div>
     </section>

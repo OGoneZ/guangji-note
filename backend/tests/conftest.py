@@ -11,12 +11,14 @@ from pathlib import Path
 import sys
 import tempfile
 
-if not os.getenv("TEST_DATABASE_READY"):
+if os.getenv("TEST_DATABASE_READY") != "1":
     _db_dir = Path(tempfile.mkdtemp(prefix="guangji-tests-"))
-    os.environ.setdefault("DATABASE_URL", f"sqlite:///{_db_dir / 'test.db'}")
+    # A developer may have exported their real database URL. Tests must never
+    # inherit it unless an explicitly prepared test environment opts in.
+    os.environ["DATABASE_URL"] = f"sqlite:///{_db_dir / 'test.db'}"
     # Keep archive/work scratch out of the repo during tests.
-    os.environ.setdefault("LIBRARY_ARCHIVE_DIR", str(_db_dir / "archive"))
-    os.environ.setdefault("LIBRARY_WORK_DIR", str(_db_dir / "work"))
+    os.environ["LIBRARY_ARCHIVE_DIR"] = str(_db_dir / "archive")
+    os.environ["LIBRARY_WORK_DIR"] = str(_db_dir / "work")
     os.environ["TEST_DATABASE_READY"] = "1"
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]

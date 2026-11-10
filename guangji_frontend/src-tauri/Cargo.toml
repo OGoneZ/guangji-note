@@ -1,10 +1,10 @@
 [package]
 name = "app"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
-license = ""
-repository = ""
+description = "广记：收集视频与文章，保存本地副本，留下自己的理解"
+authors = ["Guangji contributors"]
+license = "MIT"
+repository = "https://github.com/OGoneZ/guangji-note"
 edition = "2021"
 rust-version = "1.77.2"
 

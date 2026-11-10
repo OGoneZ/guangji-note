@@ -1,0 +1,87 @@
+name: Quality checks
+
+on:
+  pull_request:
+  push:
+    branches: [dev, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  clients:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '9.15.0'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: |
+            guangji_frontend/pnpm-lock.yaml
+            guangji_extension/pnpm-lock.yaml
+      - name: Install locked dependencies
+        run: |
+          pnpm --dir guangji_frontend install --frozen-lockfile
+          pnpm --dir guangji_extension install --frozen-lockfile
+      - name: Check frontend
+        working-directory: guangji_frontend
+        run: pnpm typecheck && pnpm test && pnpm lint && pnpm build
+      - name: Check extension
+        working-directory: guangji_extension
+        run: pnpm typecheck && pnpm test && pnpm build
+      - name: Install test browser
+        working-directory: guangji_extension
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Start isolated UI test server
+        run: |
+          pnpm --dir guangji_frontend dev --host 127.0.0.1 --strictPort > "$RUNNER_TEMP/guangji-vite.log" 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:3015/ > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/guangji-vite.log"
+          exit 1
+      - name: Run isolated interaction regressions
+        run: |
+          node scripts/library-e2e/reliability.cjs
+          node scripts/library-e2e/detail-reading.cjs
+          node scripts/library-e2e/processing-feedback.cjs
+          UX_WIDTH=390 node scripts/library-e2e/ux-workflows.cjs
+          UX_WIDTH=1440 node scripts/library-e2e/ux-workflows.cjs
+          node scripts/library-e2e/extension-collection.cjs
+
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          version: '0.10.6'
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen --project backend --python 3.11
+      - name: Run backend tests
+        working-directory: backend
+        env:
+          DATABASE_URL: sqlite:///${{ runner.temp }}/guangji-test.db
+          LIBRARY_ARCHIVE_DIR: ${{ runner.temp }}/guangji-archive
+          LIBRARY_WORK_DIR: ${{ runner.temp }}/guangji-work
+          TEST_DATABASE_READY: '1'
+        run: uv run --frozen pytest -q
+
+  repository:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python scripts/check-repository.py

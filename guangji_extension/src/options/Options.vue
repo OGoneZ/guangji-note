@@ -5,6 +5,7 @@ import ProvidersPage from './pages/Providers.vue'
 import TranscriberPage from './pages/Transcriber.vue'
 import DownloaderPage from './pages/Downloader.vue'
 import MonitorPage from './pages/Monitor.vue'
+import BrandLogo from '~/components/BrandLogo.vue'
 
 const TABS = [
   { id: 'general', label: '通用', icon: '⚙️', component: GeneralPage },
@@ -19,18 +20,21 @@ const ActiveComponent = computed(() => TABS.find(t => t.id === activeTab.value)?
 </script>
 
 <template>
-  <div class="flex h-screen bg-gray-50 text-gray-800">
-    <aside class="w-56 shrink-0 border-r bg-white flex flex-col">
-      <div class="px-4 py-4 border-b">
-        <div class="text-lg font-bold">广记</div>
-        <div class="text-xs text-gray-500">浏览器插件设置</div>
+  <div class="flex h-screen bg-canvas text-ink">
+    <aside class="w-56 shrink-0 border-r border-line bg-shell flex flex-col">
+      <div class="px-4 py-5 border-b border-line">
+        <BrandLogo :size="36" />
+        <div class="mt-3 text-xs text-gray-600">
+          浏览器扩展设置
+        </div>
       </div>
       <nav class="flex-1 overflow-auto py-2">
         <button
           v-for="tab in TABS"
           :key="tab.id"
           class="w-full text-left px-4 py-2 text-sm flex items-center gap-2 hover:bg-gray-100"
-          :class="activeTab === tab.id ? 'bg-blue-50 text-blue-700 font-medium border-l-2 border-blue-500' : 'text-gray-700'"
+          :class="activeTab === tab.id ? 'bg-brand-soft text-brand-strong font-medium border-l-2 border-brand' : 'text-gray-700'"
+          :aria-current="activeTab === tab.id ? 'page' : undefined"
           @click="activeTab = tab.id"
         >
           <span>{{ tab.icon }}</span>
@@ -49,7 +53,7 @@ const ActiveComponent = computed(() => TABS.find(t => t.id === activeTab.value)?
 </template>
 
 <style>
-.btn-primary { @apply bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-sm; }
+.btn-primary { @apply bg-brand text-white px-3 py-1.5 rounded hover:bg-brand-strong disabled:bg-gray-400 disabled:cursor-not-allowed text-sm; }
 .btn-secondary { @apply bg-gray-100 text-gray-700 px-3 py-1 rounded hover:bg-gray-200 text-sm disabled:opacity-50; }
 .btn-danger { @apply bg-red-500 text-white px-3 py-1 rounded hover:bg-red-600 text-sm disabled:opacity-50; }
 .tag { @apply text-xs px-1.5 py-0.5 rounded; }

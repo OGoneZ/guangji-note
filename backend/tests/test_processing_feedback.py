@@ -87,7 +87,7 @@ def test_explicit_alignment_failure_still_finishes_transcript_and_note(client, m
     })
     monkeypatch.setattr(transcript_service, 'get_transcriber', lambda **_: adapter)
     monkeypatch.setattr(transcript_service, 'platform_subtitles', lambda *_: None)
-    def audio(platform, url, scratch):
+    def audio(platform, url, scratch, **kwargs):
         target = scratch / 'audio.mp3'
         target.write_bytes(b'isolated audio fixture')
         return target

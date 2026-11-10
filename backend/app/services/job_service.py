@@ -18,7 +18,7 @@ import threading
 import requests
 import time
 
-from sqlalchemy import case, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.db.engine import SessionLocal
@@ -272,11 +272,69 @@ def _requeue(db: Session, job: Job) -> None:
     db.flush()
 
 
-def list_jobs(db: Session, item_id: str = "", limit: int = 50) -> list[Job]:
-    stmt = select(Job).order_by(Job.created_at.desc()).limit(min(max(limit, 1), 200))
+def list_jobs(db: Session, item_id: str = "", limit: int = 50, current: bool = False) -> list[Job]:
+    stmt = select(Job)
     if item_id:
         stmt = stmt.where(Job.item_id == item_id)
+    if current:
+        ranked = stmt.with_only_columns(
+            Job.id,
+            func.row_number().over(
+                partition_by=(Job.item_id, Job.kind),
+                order_by=(
+                    case((Job.status.in_(ACTIVE_STATUSES), 0), else_=1),
+                    Job.created_at.desc(), Job.id.desc(),
+                ),
+            ).label("rank"),
+        ).subquery()
+        stmt = stmt.join(ranked, Job.id == ranked.c.id).where(ranked.c.rank == 1)
+    stmt = stmt.order_by(Job.created_at.desc(), Job.id.desc()).limit(min(max(limit, 1), 200))
     return list(db.execute(stmt).scalars())
+
+
+def queue_view(db: Session, tab: str, offset: int, limit: int) -> dict:
+    """Group the current tasks by content, independently of history length."""
+    available = select(Job).join(LibraryItem, Job.item_id == LibraryItem.id).where(
+        LibraryItem.trashed_at.is_(None)
+    )
+    ranked = (
+        available.with_only_columns(Job.id, func.row_number().over(
+            partition_by=(Job.item_id, Job.kind),
+            order_by=(Job.created_at.desc(), Job.id.desc()),
+        ).label("rank"))
+        .subquery()
+    )
+    groups = {
+        "active": available.where(Job.status.in_(ACTIVE_STATUSES)),
+        "attention": available.join(ranked, Job.id == ranked.c.id).where(
+            ranked.c.rank == 1, Job.status.in_(("failed", "canceled")),
+        ),
+        "history": available.where(Job.status == "ready"),
+    }
+    counts = {
+        name: db.scalar(select(func.count()).select_from(query.subquery())) or 0
+        for name, query in groups.items()
+    }
+    query = groups[tab]
+    last_job = func.max(Job.created_at)
+    page = db.execute(
+        query.with_only_columns(Job.item_id, last_job)
+        .group_by(Job.item_id).order_by(last_job.desc(), Job.item_id.desc())
+        .offset(offset).limit(limit + 1)
+    ).all()
+    ids = [item_id for item_id, _ in page[:limit]]
+    jobs = db.execute(
+        query.add_columns(LibraryItem.title).where(Job.item_id.in_(ids))
+        .order_by(Job.created_at.desc(), Job.id.desc())
+    ).all()
+    by_item: dict[str, list[dict]] = {}
+    for job, title in jobs:
+        by_item.setdefault(job.item_id, []).append({**job_dto(job), "item_title": title})
+    return {
+        "jobs": [job for item_id in ids for job in by_item.get(item_id, [])],
+        "counts": counts,
+        "next_offset": offset + limit if len(page) > limit else None,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -530,7 +588,7 @@ def execute_archive(job_id: str) -> None:
         _refresh_metadata(job_id, item_id, platform, url, scratch)
         _set_stage(job_id, "downloading", "running")
         downloaded = archive_service.download_media(
-            platform, url, scratch, max_height=job_payload.get("max_height") or None
+            platform, url, scratch, max_height=job_payload.get("max_height") or None, item_id=item_id,
         )
         metadata = scratch / "source.json"
         if metadata.is_file():

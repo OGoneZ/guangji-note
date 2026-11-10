@@ -1,6 +1,6 @@
 /* Isolated UI regression: all API calls are mocked; no real library writes. */
 const assert = require('node:assert/strict');
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { chromium } = require('./browser.cjs');
 const base = process.env.FRONTEND_URL || 'http://127.0.0.1:3015';
 const item = {
   id: 'reading-fixture', kind: 'video', title: '从收藏到阅读', author: '示例作者',

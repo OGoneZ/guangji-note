@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 import LibrarySelect from '@/components/library/LibrarySelect'
+import ReadError from '@/components/library/ReadError'
 import {
   addProviderModel,
   createProvider,
@@ -43,7 +43,11 @@ export default function AiSection() {
   const modelsQuery = useQuery({
     queryKey: ['settings', 'transcriber-models'],
     queryFn: getTranscriberModels,
+    enabled: Boolean(ai),
+    refetchInterval: query => [...(query.state.data?.models ?? []), ...(query.state.data?.mlx_whisper ?? [])].some(model => model.downloading) ? 1500 : false,
   })
+  const localTranscriber = ['fast-whisper', 'mlx-whisper'].includes(ai?.transcriber.type ?? '')
+  const modelRows = ai?.transcriber.type === 'mlx-whisper' ? modelsQuery.data?.mlx_whisper ?? [] : modelsQuery.data?.models ?? []
 
   const saveProvider = useMutation({
     mutationFn: (providerId: string) =>
@@ -70,8 +74,12 @@ export default function AiSection() {
   })
 
   const downloadModel = useMutation({
-    mutationFn: (size: string) => downloadTranscriberModel(size, ai?.transcriber.type ?? 'fast-whisper'),
-    onSuccess: () => {
+    mutationFn: ({ size, engine }: { size: string; engine: string }) => downloadTranscriberModel(size, engine),
+    onSuccess: (_data, { size, engine }) => {
+      queryClient.setQueryData<Awaited<ReturnType<typeof getTranscriberModels>>>(['settings', 'transcriber-models'], current => current && ({
+        ...current,
+        [engine === 'mlx-whisper' ? 'mlx_whisper' : 'models']: (engine === 'mlx-whisper' ? current.mlx_whisper ?? [] : current.models).map(model => model.model_size === size ? { ...model, downloading: true, failed: false } : model),
+      }))
       toast.success('已开始下载模型')
       queryClient.invalidateQueries({ queryKey: ['settings', 'transcriber-models'] })
     },
@@ -116,7 +124,7 @@ export default function AiSection() {
     onError: (err: { msg?: string }) => toast.error(err?.msg || '保存失败'),
   })
 
-  const readyProviders = (ai?.providers ?? []).filter(provider => provider.configured)
+  const readyProviders = (ai?.providers ?? []).filter(provider => provider.configured && provider.enabled)
   const providerOptions = [
     { value: '__auto__', label: '跟随第一个可用提供商' },
     ...readyProviders.map(provider => ({ value: provider.id, label: provider.name })),
@@ -130,19 +138,24 @@ export default function AiSection() {
     ...[...new Set(modelPool)].map(name => ({ value: name, label: name })),
   ]
 
+  if (!ai) return (
+    <section id="ai" className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">
+      <h2 className="text-[15px] font-semibold">AI 与转写</h2>
+      {aiQuery.isError || aiQuery.isPaused
+        ? <ReadError message="暂时无法读取 AI 配置，已有配置不会因此丢失。" retry={() => void aiQuery.refetch()} pending={aiQuery.isFetching} />
+        : <p role="status" className="text-muted mt-4 text-sm">正在读取 AI 配置…</p>}
+    </section>
+  )
+
   return (
-    <section className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">
+    <section id="ai" className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">
       <h2 className="text-[15px] font-semibold">AI 与转写</h2>
       <p className="mt-1 text-[11px] text-muted">
         都是可选能力：没配置也不影响收藏、归档与阅读。密钥只写入后端，读回来只显示是否已配置。
       </p>
 
-      {aiQuery.isPending ? (
-        <p className="mt-4 inline-flex items-center gap-1.5 text-[11px] text-muted">
-          <Loader2 className="h-3 w-3 animate-spin" /> 读取配置…
-        </p>
-      ) : (
-        <>
+      {(aiQuery.isError || aiQuery.isPaused) && <ReadError message="AI 配置更新失败，正在显示上次读取的配置。请重试后再编辑。" retry={() => void aiQuery.refetch()} pending={aiQuery.isFetching} />}
+      <fieldset disabled={aiQuery.isError || aiQuery.isPaused} className="min-w-0">
           <p className="mt-3 text-[11px] text-muted">
             {ai?.ready
               ? `已就绪：${readyProviders.map(p => `${p.name}（${p.models.length} 个模型）`).join('、')}`
@@ -157,7 +170,7 @@ export default function AiSection() {
                   ariaLabel="默认模型提供商"
                   value={ai?.default_provider_id || '__auto__'}
                   onChange={value =>
-                    saveDefaults.mutate({ default_provider_id: value === '__auto__' ? '' : value })
+                    saveDefaults.mutate({ default_provider_id: value === '__auto__' ? '' : value, default_model_name: '' })
                   }
                   options={providerOptions}
                 />
@@ -213,7 +226,7 @@ export default function AiSection() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-4 py-3">
+            {localTranscriber && <div className="flex items-center justify-between gap-4 py-3">
               <span className="text-[12px] text-ink">Whisper 模型规格</span>
               <div className="w-[196px]">
                 <LibrarySelect
@@ -226,10 +239,8 @@ export default function AiSection() {
                   }))}
                 />
               </div>
-            </div>
+            </div>}
           </div>
-        </>
-      )}
 
       <div className="mt-4 border-t border-line pt-3">
         <p className="mb-2 text-[12px] font-medium text-ink">管理已有提供商</p>
@@ -296,34 +307,35 @@ export default function AiSection() {
         </ul>
       </div>
 
-      <div className="mt-4 border-t border-line pt-3">
+      {localTranscriber && <div className="mt-4 border-t border-line pt-3">
         <p className="mb-2 text-[12px] font-medium text-ink">本地转写模型</p>
+        {(modelsQuery.isError || modelsQuery.isPaused) && <ReadError message="暂时无法读取模型下载状态，请重试。" retry={() => void modelsQuery.refetch()} pending={modelsQuery.isFetching} />}
         <p className="mb-2 text-[11px] text-muted">使用本地 Whisper 时才需要下载；远程 ASR 不需要。</p>
         <ul className="flex flex-wrap gap-2">
-          {(modelsQuery.data?.models ?? []).map(model => (
+          {modelRows.map(model => (
             <li
               key={model.model_size}
               className="flex items-center gap-2 rounded border border-line px-2 py-1 text-[11px]"
             >
               <span className="tabular-nums text-ink">{model.model_size}</span>
               <span className={model.downloaded ? 'text-accent' : 'text-muted'}>
-                {model.downloaded ? '已下载' : model.downloading ? '下载中' : '未下载'}
+                {model.downloaded ? '已下载' : model.downloading ? '下载中' : model.failed ? '下载失败' : '未下载'}
               </span>
               {!model.downloaded && (
                 <button
                   type="button"
-                  onClick={() => downloadModel.mutate(model.model_size)}
-                  disabled={model.downloading || downloadModel.isPending}
+                  onClick={() => downloadModel.mutate({ size: model.model_size, engine: ai.transcriber.type })}
+                  disabled={model.downloading || downloadModel.isPending || modelsQuery.isError || modelsQuery.isPaused}
                   className="lib-focus rounded border border-line px-1.5 py-0.5 text-[10px] hover:bg-accent-soft disabled:opacity-50"
                 >
-                  下载
+                  {model.failed ? '重试下载' : '下载'}
                 </button>
               )}
             </li>
           ))}
-          {modelsQuery.isPending && <li className="text-[11px] text-muted">读取中…</li>}
+          {modelsQuery.isPending && !modelsQuery.isPaused && <li role="status" className="text-[11px] text-muted">读取中…</li>}
         </ul>
-      </div>
+      </div>}
 
       <div className="mt-4 border-t border-line pt-3">
         {adding ? (
@@ -406,6 +418,7 @@ export default function AiSection() {
           </button>
         )}
       </div>
+      </fieldset>
     </section>
   )
 }

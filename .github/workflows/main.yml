@@ -62,7 +62,7 @@ jobs:
 
       - name: Install frontend dependencies
         working-directory: guangji_frontend
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       # 设置 Rust 环境
       - name: Set up Rust

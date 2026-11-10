@@ -10,6 +10,9 @@ const colorMap: Record<Platform, string> = {
   youtube: 'bg-red-100 text-red-700',
   douyin: 'bg-zinc-200 text-zinc-800',
   kuaishou: 'bg-orange-100 text-orange-700',
+  wechat: 'bg-green-100 text-green-700',
+  xiaohongshu: 'bg-red-100 text-red-700',
+  web: 'bg-gray-100 text-gray-600',
   local: 'bg-gray-100 text-gray-600',
 }
 

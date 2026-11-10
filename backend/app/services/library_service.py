@@ -12,7 +12,7 @@ import json
 
 import re
 
-from sqlalchemy import false, func, select, text
+from sqlalchemy import case, false, func, select, text
 from sqlalchemy.orm import Session
 
 from app.db.models.library import (
@@ -133,16 +133,13 @@ def item_dto(
     }
 
 
-def _progress_by_item(db: Session, item_ids: list[str]) -> dict[str, float]:
-    from app.db.models.library import ItemProgress
-
+def _progress_by_item(db: Session, item_ids: list[str]) -> dict[str, ItemProgress]:
     if not item_ids:
         return {}
     rows = db.execute(
-        select(ItemProgress.item_id, ItemProgress.position_seconds)
-        .where(ItemProgress.item_id.in_(item_ids))
-    ).all()
-    return {item_id: value for item_id, value in rows if value is not None}
+        select(ItemProgress).where(ItemProgress.item_id.in_(item_ids))
+    ).scalars()
+    return {row.item_id: row for row in rows}
 
 
 def dto_many(db: Session, items: list[LibraryItem]) -> list[dict]:
@@ -155,7 +152,15 @@ def dto_many(db: Session, items: list[LibraryItem]) -> list[dict]:
     for item in items:
         data = item_dto(item, sources.get(item.id), tags.get(item.id), collections.get(item.id))
         # Enough for the "continue watching/reading" row without loading detail.
-        data["position_seconds"] = progress.get(item.id)
+        record = progress.get(item.id)
+        data["position_seconds"] = record.position_seconds if record else None
+        if record:
+            anchor = json.loads(record.anchor or "{}")
+            block = str(anchor.get("block") or "")
+            data["reading_location"] = anchor.get("section") or anchor.get("label")
+            if not data["reading_location"] and re.fullmatch(r"b[0-9]+", block):
+                data["reading_location"] = f"第 {int(block[1:])} 段"
+            data["reading_percent"] = anchor.get("percent")
         result.append(data)
     return result
 
@@ -243,6 +248,15 @@ def _find_existing(db: Session, parsed: ParsedLink) -> LibraryItem | None:
     return None
 
 
+def preview_item(db: Session, url: str) -> dict:
+    parsed = parse_link(url)
+    existing = _find_existing(db, parsed)
+    return {
+        "kind": parsed.kind, "platform": parsed.platform, "url": parsed.canonical_url,
+        "existing": get_item_detail(db, existing.id) if existing is not None else None,
+    }
+
+
 def create_item(
     db: Session,
     *,
@@ -274,6 +288,14 @@ def create_item(
             existing.trashed_at = None
             existing.revision += 1
             existing.updated_at = utcnow()
+        if collection_ids or tags:
+            current = get_item_detail(db, existing.id)
+            patch = {}
+            if collection_ids:
+                patch["collection_ids"] = [entry["id"] for entry in current["collections"]] + collection_ids
+            if tags:
+                patch["tags"] = list(dict.fromkeys(current["tags"] + tags))
+            return update_item(db, existing.id, patch), False
         return get_item_detail(db, existing.id), False
 
     item = LibraryItem(
@@ -400,17 +422,17 @@ def save_personal_note(db: Session, item_id: str, content: str) -> dict:
 # list
 # --------------------------------------------------------------------------
 
-def _encode_cursor(item: LibraryItem) -> str:
-    payload = json.dumps({"c": iso(item.created_at), "i": item.id})
+def _encode_cursor(item: LibraryItem, date: datetime, rank: int = 0) -> str:
+    payload = json.dumps({"c": iso(date), "i": item.id, "r": rank})
     return base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
 
 
-def _decode_cursor(cursor: str) -> tuple[datetime, str]:
+def _decode_cursor(cursor: str) -> tuple[datetime, str, int]:
     padded = cursor + "=" * (-len(cursor) % 4)
     try:
         payload = json.loads(base64.urlsafe_b64decode(padded.encode()).decode())
         created = datetime.fromisoformat(str(payload["c"]).replace("Z", "+00:00")).replace(tzinfo=None)
-        return created, str(payload["i"])
+        return created, str(payload["i"]), int(payload.get("r", 0))
     except (ValueError, KeyError, TypeError):
         raise LibraryError("invalid_cursor", "分页参数无效")
 
@@ -501,7 +523,7 @@ def search_ids(db: Session, query: str) -> set[str] | None:
     match = " AND ".join('"' + token.replace('"', '""') + '"' for token in tokens)
     try:
         rows = db.execute(
-            text("SELECT item_id FROM library_search WHERE library_search MATCH :q LIMIT 500"),
+            text("SELECT item_id FROM library_search WHERE library_search MATCH :q"),
             {"q": match},
         ).all()
     except Exception:  # noqa: BLE001 - malformed query should not 500
@@ -529,6 +551,7 @@ def list_items(
 ) -> dict:
     limit = max(1, min(int(limit or 30), 100))
     stmt = select(LibraryItem)
+    order_date = LibraryItem.created_at
 
     if trashed:
         stmt = stmt.where(LibraryItem.trashed_at.is_not(None))
@@ -563,7 +586,9 @@ def list_items(
             if duration and position is not None and float(position) >= float(duration) - 5:
                 continue  # finished: not "continue" material
             resumed.append(item_id)
+        stmt = stmt.join(ItemProgress, ItemProgress.item_id == LibraryItem.id)
         stmt = stmt.where(LibraryItem.id.in_(resumed) if resumed else false())
+        order_date = ItemProgress.updated_at
 
     if starred is not None:
         stmt = stmt.where(LibraryItem.starred.is_(starred))
@@ -610,34 +635,85 @@ def list_items(
                 )
             )
 
-    # Keyset pagination is stable because (created_at, id) is unique per row.
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     descending = sort != "old"
+    query = q.strip()
+    rank = case((LibraryItem.title.contains(query, autoescape=True), 0), else_=1) if query else None
+    if rank is not None:
+        stmt = stmt.order_by(rank)
     if descending:
-        stmt = stmt.order_by(LibraryItem.created_at.desc(), LibraryItem.id.desc())
+        stmt = stmt.order_by(order_date.desc(), LibraryItem.id.desc())
     else:
-        stmt = stmt.order_by(LibraryItem.created_at.asc(), LibraryItem.id.asc())
+        stmt = stmt.order_by(order_date.asc(), LibraryItem.id.asc())
 
     if cursor:
-        created, last_id = _decode_cursor(cursor)
+        date, last_id, last_rank = _decode_cursor(cursor)
         if descending:
-            stmt = stmt.where(
-                (LibraryItem.created_at < created)
-                | ((LibraryItem.created_at == created) & (LibraryItem.id < last_id))
-            )
+            after = (order_date < date) | ((order_date == date) & (LibraryItem.id < last_id))
         else:
-            stmt = stmt.where(
-                (LibraryItem.created_at > created)
-                | ((LibraryItem.created_at == created) & (LibraryItem.id > last_id))
-            )
+            after = (order_date > date) | ((order_date == date) & (LibraryItem.id > last_id))
+        if rank is not None:
+            after = (rank > last_rank) | ((rank == last_rank) & after)
+        stmt = stmt.where(after)
 
-    rows = list(db.execute(stmt.limit(limit + 1)).scalars())
-    has_more = len(rows) > limit
-    rows = rows[:limit]
+    rows = db.execute(
+        stmt.add_columns(order_date, rank if rank is not None else text("0")).limit(limit + 1)
+    ).all()
+    page = rows[:limit]
+    items = dto_many(db, [item for item, _, _ in page])
+    if query:
+        matches = _search_matches(db, [item for item, _, _ in page], query)
+        for item in items:
+            item["search_match"] = matches.get(item["id"])
+            if item["search_match"] is None:
+                tag = next((tag for tag in item["tags"] if query.casefold() in tag.casefold()), None)
+                if tag is not None:
+                    item["search_match"] = {"source": "标签", "before": "", "text": tag, "after": ""}
 
     return {
-        "items": dto_many(db, rows),
-        "next_cursor": _encode_cursor(rows[-1]) if has_more and rows else None,
+        "items": items,
+        "total": total,
+        "next_cursor": _encode_cursor(*page[-1]) if len(rows) > limit else None,
     }
+
+
+def _search_matches(db: Session, items: list[LibraryItem], query: str) -> dict:
+    ids = [item.id for item in items]
+    if not ids:
+        return {}
+    transcripts = dict(db.execute(
+        select(Transcript.item_id, Transcript.full_text).where(Transcript.item_id.in_(ids))
+    ).all())
+    notes: dict[str, list[str]] = {}
+    for item_id, content in db.execute(
+        select(NoteVersion.item_id, NoteVersion.content)
+        .where(NoteVersion.item_id.in_(ids)).order_by(NoteVersion.created_at.desc())
+    ):
+        notes.setdefault(item_id, []).append(content)
+    result = {}
+    needles = [query, *query.split()[:8]]
+    for item in items:
+        sources = [
+            ("标题", item.title), ("作者", item.author), ("正文", item.body_text),
+            ("逐字稿", transcripts.get(item.id)), ("摘要", item.excerpt),
+            *(("笔记", note) for note in notes.get(item.id, [])),
+        ]
+        for source, content in sources:
+            if not content:
+                continue
+            normalized = " ".join(content.split())
+            match = re.search("|".join(re.escape(term) for term in needles), normalized, re.IGNORECASE)
+            if not match:
+                continue
+            start, end = max(0, match.start() - 30), min(len(normalized), match.end() + 80)
+            result[item.id] = {
+                "source": source,
+                "before": ("…" if start else "") + normalized[start:match.start()],
+                "text": match.group(),
+                "after": normalized[match.end():end] + ("…" if end < len(normalized) else ""),
+            }
+            break
+    return result
 
 
 def facets(db: Session) -> dict:

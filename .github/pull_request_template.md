@@ -1,39 +1,20 @@
-<!--
-PR 标题请遵循 type(scope): subject 格式，例如：
-  feat(extension): 侧边栏接入思维导图
-  fix(bilibili): 修正字幕优先链路在未登录态下的回退
-分支命名 / 提交规范见 CONTRIBUTING.md。
--->
+## 改动与原因
 
-## 改动概述
+<!-- 描述具体问题、改动后的行为，关联 Issue（如 Fixes #123）。 -->
 
-<!-- 一句话说清这个 PR 做了什么 -->
+## 验证
 
-## 为什么
+<!-- 只保留本次相关的检查，写明结果。UI 改动附演示数据截图。 -->
 
-<!-- 背景、关联 issue（Fixes #xxx / Refs #xxx）、用户场景 -->
+- 前端：`pnpm typecheck && pnpm test && pnpm lint && pnpm build`
+- 扩展：`pnpm typecheck && pnpm test && pnpm build`
+- 后端：`uv run pytest`
+- 交互回归：见 `scripts/library-e2e/README.md`
 
-## 做了什么
+## 影响与注意事项
 
-<!-- 关键文件、关键决策。可贴关键片段或截图 -->
+<!-- 配置/数据库迁移、兼容性和仍未覆盖的场景。没有则写“无”。 -->
 
-## 测试方式
-
-- [ ] `pnpm typecheck && pnpm build`（前端 / 插件）通过
-- [ ] `python -m py_compile <文件>` 或本地 backend 启动验证（后端）通过
-- [ ] 手动验证步骤：
-  <!-- 描述如何复现验证；UI 改动请附截图 / 录屏 -->
-
-## 回归风险
-
-<!-- 影响面、可能受波及的功能、是否需要前后端 / 配置 同步部署 -->
-
-## Checklist
-
-- [ ] 分支命名遵循 [CONTRIBUTING.md §3](../CONTRIBUTING.md#3-分支命名)（`feature/*` / `fix/*` / `release/*` / `hotfix/*`）
-- [ ] base 分支正确（常规改动 → `develop`；线上紧急 → `master`；发版 → 见 §4.3）
-- [ ] Commit message 遵循 `type(scope): subject` 格式（[CONTRIBUTING.md §5.1](../CONTRIBUTING.md#51-commit-message-格式)）
-- [ ] 已自测核心流程
-- [ ] 已更新相关文档（`README.md` / `CHANGELOG.md` / `CLAUDE.md` / 模块 README，如适用）
-- [ ] 未夹带 secrets / `.env` / 大型二进制
-- [ ] 单 PR 不跨多个工作区做无关改动
+- [ ] 提交标题遵循 `type(scope): subject`
+- [ ] 已更新受影响的文档
+- [ ] 未包含凭据、个人数据、运行缓存或无关改动

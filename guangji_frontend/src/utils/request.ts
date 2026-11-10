@@ -63,7 +63,7 @@ client.interceptors.response.use(
     if (res) {
       // 如果后端有返回错误信息，则显示后端信息
       if (!suppress) toast.error(res.msg || '服务器错误，请稍后再试');
-      return Promise.reject(res);
+      return Promise.reject({ ...res, status: error.response.status });
     } else {
       // 没有响应数据（如网络中断），显示通用网络错误
       if (!suppress) toast.error('请求失败，请检查网络连接或稍后再试')

@@ -1,15 +1,16 @@
 """WeChat MP extraction: page states, short shares, fidelity rules, wiring.
 
-Fixtures under ``tests/fixtures/wechat`` are reduced real pages: the full
-2–3 MB originals were cut down to the slice the extractor reads, and
-``scripts/wechat_make_fixture.py`` refuses to write a fixture whose extraction
-differs from the original. ``scripts/wechat_fidelity.py`` runs the whole
-97-page corpus; that one is not a CI test because the samples are third-party
-pages and stay out of the repository.
+Fixtures under ``tests/fixtures/wechat`` are minimal synthetic pages. They
+preserve the DOM and inline metadata shapes used by the extractor without
+shipping third-party articles, platform scripts or real account identifiers.
+Private offline fidelity corpora remain outside the repository; those are
+separate from these deterministic CI fixtures.
 """
 
 from pathlib import Path
+import re
 import sys
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -25,7 +26,7 @@ from app.services import article_service, ingestion_service, job_service, wechat
 from app.services.wechat_article import WechatError  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures" / "wechat"
-SAMPLE_URL = "https://mp.weixin.qq.com/s/SuHla75ppkRi6uow-lnWFg"
+SAMPLE_URL = "https://mp.weixin.qq.com/s/FixtureArticleToken0001"
 
 
 def fixture(name: str) -> str:
@@ -34,6 +35,20 @@ def fixture(name: str) -> str:
 
 def extract(name: str):
     return wechat_article.extract(fixture(name), SAMPLE_URL)
+
+
+def test_public_fixtures_are_small_and_use_only_synthetic_resources():
+    """Keep third-party full pages and real account metadata out of CI assets."""
+    from bs4 import BeautifulSoup
+
+    for path in FIXTURES.glob("*.html"):
+        html = path.read_text(encoding="utf-8")
+        assert len(html.encode("utf-8")) < 10_000, path.name
+        soup = BeautifulSoup(html, "html.parser")
+        assert not soup.select("script[src], link[rel=stylesheet]"), path.name
+        assert not re.search(r"pass_ticket|appmsg_token|wxtoken|openid|__biz|cookie", html, re.I), path.name
+        for url in re.findall(r"(?:https?:)?//[^\s\"'<>]+", html):
+            assert urlsplit("https:" + url if url.startswith("//") else url).hostname == "example.invalid", path.name
 
 
 # --------------------------------------------------------------------------
@@ -46,6 +61,8 @@ def extract(name: str):
         ("page_deleted", "deleted"),
         ("page_violation", "violation"),
         ("page_empty", "empty_page"),
+        ("page_expired", "expired"),
+        ("page_risk_control", "risk_control"),
     ],
 )
 def test_platform_error_pages_are_classified_not_swallowed(name, code):
@@ -79,6 +96,10 @@ def test_semantic_article_keeps_structure_code_and_images():
     assert "code" in kinds, "代码块是这类文章的核心内容"
     assert article.images, "配图不能为空"
     assert article.title and article.account and article.published_at
+    code = next(block["text"] for block in article.blocks if block["type"] == "code")
+    assert "for note in notes:" in code
+    assert "counter(line)" not in code
+    assert all(image["url"].startswith("https://example.invalid/") for image in article.images)
 
 
 def test_block_ids_are_unique_and_ordered():
@@ -131,7 +152,7 @@ def test_image_share_reads_description_and_pictures():
 
 def test_image_share_drops_flagged_qr_codes():
     article = extract("short_image")
-    # The page lists 13 cdn_url entries; 4 carry is_qr_code=1.
+    # Synthetic entries preserve all 13 slots; 4 carry is_qr_code=1.
     assert len(article.images) == 9
 
 
@@ -208,35 +229,35 @@ def test_table_rows_and_media_placeholders_survive():
 
 def test_wechat_link_is_collected_as_its_own_platform():
     parsed = ingestion_service.parse_link(
-        "https://mp.weixin.qq.com/s?__biz=MzI2NDk5NzA0Mw==&mid=2247508420&idx=1&sn=abc123"
+        "https://mp.weixin.qq.com/s?__biz=Zml4dHVyZS1hY2NvdW50&mid=1000000001&idx=1&sn=abc123"
         "&scene=21&chksm=xyz#wechat_redirect"
     )
     assert parsed.platform == "wechat"
     assert parsed.kind == "article"
-    assert parsed.source_id == "MzI2NDk5NzA0Mw==:abc123"
+    assert parsed.source_id == "Zml4dHVyZS1hY2NvdW50:abc123"
     # scene/chksm/fragment are per-share noise and must not create duplicates.
     assert "scene" not in parsed.canonical_url
     assert "chksm" not in parsed.canonical_url
-    assert parsed.canonical_url.endswith("__biz=MzI2NDk5NzA0Mw%3D%3D&idx=1&mid=2247508420&sn=abc123")
+    assert parsed.canonical_url.endswith("__biz=Zml4dHVyZS1hY2NvdW50&idx=1&mid=1000000001&sn=abc123")
 
 
 def test_short_share_link_keeps_its_token():
     parsed = ingestion_service.parse_link(
-        "https://mp.weixin.qq.com/s/SuHla75ppkRi6uow-lnWFg?scene=21"
+        "https://mp.weixin.qq.com/s/FixtureArticleToken0001?scene=21"
     )
     assert parsed.platform == "wechat"
-    assert parsed.source_id == "SuHla75ppkRi6uow-lnWFg"
-    assert parsed.canonical_url == "https://mp.weixin.qq.com/s/SuHla75ppkRi6uow-lnWFg"
+    assert parsed.source_id == "FixtureArticleToken0001"
+    assert parsed.canonical_url == "https://mp.weixin.qq.com/s/FixtureArticleToken0001"
 
 
 def test_same_post_shared_twice_collapses_to_one_item(client):
     first = client.post(
         "/api/library/items",
-        json={"url": "https://mp.weixin.qq.com/s/SuHla75ppkRi6uow-lnWFg?scene=21&from=timeline"},
+        json={"url": "https://mp.weixin.qq.com/s/FixtureArticleToken0001?scene=21&from=timeline"},
     ).json()["data"]
     second = client.post(
         "/api/library/items",
-        json={"url": "https://mp.weixin.qq.com/s/SuHla75ppkRi6uow-lnWFg?scene=1#rd"},
+        json={"url": "https://mp.weixin.qq.com/s/FixtureArticleToken0001?scene=1#rd"},
     ).json()["data"]
 
     assert second["created"] is False
@@ -263,7 +284,7 @@ def _archive(client, monkeypatch, url: str, html: str) -> tuple[str, dict]:
 
 
 def test_archive_publishes_wechat_metadata_at_top_level(client, monkeypatch):
-    url = "https://mp.weixin.qq.com/s/SuHla75ppkRi6uow-lnWFg"
+    url = "https://mp.weixin.qq.com/s/FixtureArticleToken0001"
     item_id, outcome = _archive(client, monkeypatch, url, fixture("short_image"))
 
     assert outcome == {"code": "", "status": "ready"}
@@ -284,7 +305,7 @@ def test_archive_publishes_wechat_metadata_at_top_level(client, monkeypatch):
 
 
 def test_short_share_archive_is_not_rejected_for_being_thin(client, monkeypatch):
-    url = "https://mp.weixin.qq.com/s/SuHla75ppkRi6uow-lnWFg"
+    url = "https://mp.weixin.qq.com/s/FixtureArticleToken0001"
     item_id, outcome = _archive(client, monkeypatch, url, fixture("short_text"))
 
     assert outcome["status"] == "ready"
@@ -353,7 +374,7 @@ def test_article_prompt_forbids_the_timeline():
         content_kind="article",
         article_kind="article",
         heading_source="semantic",
-        site="机器之心",
+        site="示例公众号",
     )
     assert "视频" not in prompt
     assert "禁止任何" in prompt and "[mm:ss]" in prompt
@@ -452,7 +473,7 @@ def _record_note_source(monkeypatch) -> dict:
 
 
 def test_article_note_uses_the_article_prompt_branch(client, monkeypatch):
-    url = "https://mp.weixin.qq.com/s/SuHla75ppkRi6uow-lnWFg"
+    url = "https://mp.weixin.qq.com/s/FixtureArticleToken0001"
     item_id, outcome = _archive(client, monkeypatch, url, fixture("article_semantic"))
     assert outcome["status"] == "ready"
 
@@ -533,7 +554,7 @@ def test_embedded_video_becomes_a_placeholder_not_a_hole():
 
 def test_article_qa_cites_real_block_anchors(client, monkeypatch):
     """Articles have no timeline: Q&A must land on paragraph anchors."""
-    url = "https://mp.weixin.qq.com/s/SuHla75ppkRi6uow-lnWFg"
+    url = "https://mp.weixin.qq.com/s/FixtureArticleToken0001"
     item_id, outcome = _archive(client, monkeypatch, url, fixture("article_semantic"))
     assert outcome["status"] == "ready"
 

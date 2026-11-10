@@ -32,6 +32,7 @@ const PLATFORM_LABEL: Record<string, string> = {
 interface ContentCardProps {
   item: ContentItem
   view: 'grid' | 'list'
+  from: string
   onToggleStar: (item: ContentItem) => void
   selectable?: boolean
   selected?: boolean
@@ -41,6 +42,7 @@ interface ContentCardProps {
 export default function ContentCard({
   item,
   view,
+  from,
   onToggleStar,
   selectable = false,
   selected = false,
@@ -84,6 +86,7 @@ export default function ContentCard({
 
       <Link
         to={`/items/${item.id}`}
+        state={{ from }}
         onClick={event => {
           // In selection mode the whole card is the checkbox: clicking the cover
           // or the title must not navigate away mid-selection.
@@ -92,11 +95,6 @@ export default function ContentCard({
             onSelect?.(item.id)
             return
           }
-          // Remember the filtered/scrolled list so "返回收藏库" can restore it.
-          sessionStorage.setItem(
-            'guangji.library.back',
-            `${window.location.pathname}${window.location.search}`
-          )
         }}
         aria-label={selectable ? `${selected ? '取消选择' : '选择'}：${item.title}` : undefined}
         className="lib-focus block focus-visible:rounded-[var(--radius-card)]"
@@ -104,7 +102,7 @@ export default function ContentCard({
         <div className={isList ? 'flex w-full' : ''}>
           <div
             className={`bg-line relative overflow-hidden ${
-              isList ? 'w-[180px] shrink-0' : 'lib-cover w-full'
+              isList ? 'w-[96px] shrink-0 sm:w-[180px]' : 'lib-cover w-full'
             }`}
           >
             {item.cover_asset_id ? (
@@ -139,6 +137,14 @@ export default function ContentCard({
               )}
             </div>
 
+            {item.search_match && (
+              <p className="text-ink-soft mt-2 line-clamp-3 text-xs leading-relaxed [overflow-wrap:anywhere]">
+                <span className="text-accent font-medium">{item.search_match.source} · </span>
+                {item.search_match.before}
+                <mark className="bg-accent-soft text-accent font-semibold">{item.search_match.text}</mark>
+                {item.search_match.after}
+              </p>
+            )}
             {item.excerpt && (
               <p
                 className={`text-muted mt-1.5 text-[11px] leading-relaxed ${isList ? 'line-clamp-2' : 'line-clamp-1'}`}

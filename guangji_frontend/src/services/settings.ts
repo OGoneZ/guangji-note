@@ -23,7 +23,7 @@ export interface AiSettings {
   ready: boolean
 }
 
-export const getAiSettings = (): Promise<AiSettings> => request.get('/settings/ai')
+export const getAiSettings = (): Promise<AiSettings> => request.get('/settings/ai', { suppressToast: true })
 
 export const patchAiSettings = (patch: {
   default_provider_id?: string
@@ -84,8 +84,8 @@ export interface TranscriberModelRow {
   failed: boolean
 }
 
-export const getTranscriberModels = (): Promise<{ models: TranscriberModelRow[] }> =>
-  request.get('/settings/transcriber/models')
+export const getTranscriberModels = (): Promise<{ models: TranscriberModelRow[]; mlx_whisper?: TranscriberModelRow[] }> =>
+  request.get('/settings/transcriber/models', { suppressToast: true })
 
 export const downloadTranscriberModel = (
   modelSize: string,

@@ -3,6 +3,7 @@ import { ArrowRight, Archive, Library, Sparkles } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { getStorage } from '@/services/library'
+import BrandLogo from '@/components/BrandLogo'
 
 /**
  * First-run intro for the library product.
@@ -49,13 +50,7 @@ export default function Onboarding() {
     <div className="lib-scroll flex min-h-screen items-center justify-center overflow-y-auto bg-canvas px-6 py-10 text-ink">
       <div className="w-full max-w-[560px]">
         <div className="flex items-center gap-2.5">
-          <span className="grid h-10 w-9 place-items-center rounded-[10px] bg-ink font-display text-[22px] text-[#eaf1e5]">
-            记
-          </span>
-          <div className="leading-tight">
-            <div className="text-[20px] font-semibold tracking-[2px]">广记</div>
-            <div className="text-[10px] tracking-[1px] text-muted">YOUR PERSONAL LIBRARY</div>
-          </div>
+          <BrandLogo size={40} subtitle />
         </div>
 
         <div className="mt-10 rounded-[var(--radius-card)] border border-line bg-paper p-7">

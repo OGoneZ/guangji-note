@@ -45,6 +45,9 @@ export interface ContentItem {
   collections: ContentCollection[]
   /** Present on list responses; enough for the continue row. */
   position_seconds?: number | null
+  reading_location?: string
+  reading_percent?: number
+  search_match?: { source: string; before: string; text: string; after: string } | null
 }
 
 export interface ContentProgress {
@@ -66,6 +69,7 @@ export interface ContentItemDetail extends ContentItem {
 export interface LibraryPage {
   items: ContentItem[]
   next_cursor: string | null
+  total?: number
 }
 
 export interface LibraryCollection {
@@ -133,6 +137,7 @@ export interface CreateItemResult {
   item: ContentItemDetail
   created: boolean
   jobs: QueuedJob[]
+  warnings?: string[]
 }
 
 export interface ArticleBlock {

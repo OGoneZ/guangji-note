@@ -1,8 +1,10 @@
 import './App.css'
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { BrowserRouter, HashRouter, Navigate, Routes, Route } from 'react-router-dom'
 import { useCheckBackend } from '@/hooks/useCheckBackend.ts'
 import { systemCheck } from '@/services/system.ts'
+import CachedLibrary from '@/components/library/CachedLibrary'
+import { readCachedPages } from '@/lib/libraryCache'
 import BackendInitDialog from '@/components/BackendInitDialog'
 import StartupBanner from '@/components/SystemDiagnostic/StartupBanner'
 import BackendHealthIndicator from '@/components/BackendHealth/BackendHealthIndicator'
@@ -28,6 +30,14 @@ const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'))
 
 function App() {
   const { loading, initialized, failed, lastError, retry } = useCheckBackend()
+  const [showCache, setShowCache] = useState(false)
+  const [hasCache] = useState(() => readCachedPages().length > 0)
+
+  useEffect(() => {
+    if (!showCache || !failed) return
+    const timer = window.setTimeout(retry, 5000)
+    return () => window.clearTimeout(timer)
+  }, [showCache, failed, retry])
 
   // 在后端初始化完成后执行系统检查
   useEffect(() => {
@@ -37,6 +47,7 @@ function App() {
   }, [initialized])
 
   // 如果后端还未初始化，显示初始化对话框（loading 或 failed 都展示，由 dialog 内部决定渲染哪一态）
+  if (!initialized && showCache) return <CachedLibrary retry={retry} waiting={loading} />
   if (!initialized) {
     return (
       <>
@@ -46,6 +57,7 @@ function App() {
           failed={failed}
           lastError={lastError}
           onRetry={retry}
+          onShowCache={hasCache ? () => setShowCache(true) : undefined}
         />
       </>
     )

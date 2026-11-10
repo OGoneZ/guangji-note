@@ -1,7 +1,7 @@
 import { onMessage } from 'webext-bridge/background'
-import type { Settings, TaskRecord } from '~/logic/types'
+import type { CollectPageInput, CollectPageResult, Settings, TaskRecord } from '~/logic/types'
 import { DEFAULT_SETTINGS, MAX_TASKS, SETTINGS_KEY, TASKS_KEY } from '~/logic/constants'
-import { detectPlatform } from '~/logic/platform'
+import { collectionPlatform } from '~/logic/platform'
 import { normalizeVideoTitle } from '~/logic/task-display'
 
 // only on dev mode
@@ -46,62 +46,62 @@ async function writeTasks(tasks: TaskRecord[]) {
 
 async function upsertTask(record: TaskRecord) {
   const tasks = await readTasks()
-  const idx = tasks.findIndex(t => t.taskId === record.taskId)
-  if (idx >= 0)
-    tasks.splice(idx, 1, { ...tasks[idx], ...record })
-  else
-    tasks.unshift(record)
-  await writeTasks(tasks)
+  const existing = tasks.find(task => task.taskId === record.taskId)
+  await writeTasks([{ ...existing, ...record, createdAt: existing?.createdAt ?? record.createdAt }, ...tasks.filter(task => task.taskId !== record.taskId)])
 }
 
-// ---------- 启动任务 ----------
-
-async function startTask(url: string, title?: string): Promise<{ ok: boolean, taskId?: string, error?: string }> {
-  const platform = detectPlatform(url)
-  const displayTitle = normalizeVideoTitle(title)
+async function collectPage(input: CollectPageInput): Promise<CollectPageResult> {
+  const platform = collectionPlatform(input.url)
   if (!platform)
-    return { ok: false, error: '当前链接不是支持的视频平台' }
+    return { ok: false, error: '当前页面无法收藏，请打开一个 HTTP 或 HTTPS 网页' }
 
   const settings = await readSettings()
-  const backend = settings.backendUrl.replace(/\/$/, '')
-
-  // 收藏不依赖 AI：只有用户已经选好模型时才顺带排队笔记。
-  const wantsNote = Boolean(settings.modelName && settings.providerId)
+  const backend = (settings.backendUrl || DEFAULT_SETTINGS.backendUrl).replace(/\/$/, '')
+  const archive = input.archive ?? settings.archiveOnCollect ?? true
+  const note = Boolean(settings.providerId && settings.modelName)
+    && (input.note ?? settings.noteOnCollect ?? true)
   try {
-    const res = await fetch(`${backend}/api/library/items`, {
+    const response = await fetch(`${backend}/api/library/items`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        url,
-        title: '',
-        collection_ids: [],
-        tags: [],
-        archive: true,
-        note: wantsNote,
-        style: settings.style || '',
+        url: input.url,
+        title: normalizeVideoTitle(input.title)?.slice(0, 500) || '',
+        collection_ids: input.collectionId ? [input.collectionId] : [],
+        archive,
+        note,
+        style: note ? settings.style : '',
+        quality: archive ? settings.archiveQuality || '' : '',
+        provider_id: note ? settings.providerId : undefined,
+        model_name: note ? settings.modelName : undefined,
       }),
     })
-    if (!res.ok)
-      return { ok: false, error: `HTTP ${res.status}` }
-    const body = await res.json() as { code: number, msg: string, data: { item: { id: string } } }
-    if (body.code !== 0)
-      return { ok: false, error: body.msg }
+    const body = await response.json().catch(() => null)
+    if (!response.ok || body?.code !== 0)
+      return { ok: false, error: body?.msg || `收藏请求失败（HTTP ${response.status}）` }
 
-    const itemId = body.data.item.id
-    await upsertTask({
-      taskId: itemId,
-      videoUrl: url,
+    const { item, created, jobs, warnings = [] } = body.data as {
+      item: { id: string, title: string, platform: string }
+      created: boolean
+      jobs: { status: string }[]
+      warnings?: string[]
+    }
+    const pending = jobs.some(job => job.status === 'queued' || job.status === 'running')
+    const task: TaskRecord = {
+      taskId: item.id,
+      videoUrl: input.url,
       platform,
-      status: 'PENDING',
-      message: wantsNote ? '已收藏，正在归档与生成笔记' : '已收藏，正在归档',
+      status: pending ? 'PENDING' : warnings.length ? 'FAILED' : 'SUCCESS',
+      message: [created ? '已收藏到广记' : '这条内容已在收藏库', pending ? '后台处理中' : '', ...warnings].filter(Boolean).join(' · '),
       createdAt: Date.now(),
       updatedAt: Date.now(),
-      title: displayTitle,
-    })
-    return { ok: true, taskId: itemId }
+      title: item.title,
+    }
+    await upsertTask(task).catch(error => console.warn('无法保存扩展的收藏历史', error))
+    return { ok: true, task, created, warnings }
   }
-  catch (e) {
-    return { ok: false, error: (e as Error).message }
+  catch (error) {
+    return { ok: false, error: (error as Error).message }
   }
 }
 
@@ -119,32 +119,17 @@ async function openSidePanelInTab(tabId?: number) {
 
 // ---------- 消息桥 ----------
 
-onMessage<{ url: string; title?: string }, 'guangji-start'>('guangji-start', async ({ data, sender }) => {
-  const result = await startTask(data.url, data.title)
-  // 成功就把侧边栏拉起来给用户看进度
-  if (result.ok)
-    await openSidePanelInTab(sender?.tabId)
-  return result
-})
+onMessage<{ [Key in keyof CollectPageInput]: CollectPageInput[Key] }, 'guangji-start'>('guangji-start', ({ data }) => collectPage(data))
 
 // ---------- 安装时事件 ----------
 
 browser.runtime.onInstalled.addListener(() => {
-  console.log('广记 extension installed')
-
-  // 右键菜单：在视频页或视频链接上"用 广记 总结"
   try {
     browser.contextMenus.create({
       id: 'guangji-summarize-page',
-      title: '用 广记 总结此视频',
-      contexts: ['page', 'link', 'video'],
-      documentUrlPatterns: [
-        '*://*.bilibili.com/*',
-        '*://*.youtube.com/*',
-        '*://youtu.be/*',
-        '*://*.douyin.com/*',
-        '*://*.kuaishou.com/*',
-      ],
+      title: '收藏到广记',
+      contexts: ['page', 'link'],
+      documentUrlPatterns: ['http://*/*', 'https://*/*'],
     })
   }
   catch (e) {
@@ -158,11 +143,13 @@ browser.contextMenus?.onClicked.addListener(async (info, tab) => {
   const url = info.linkUrl || tab?.url
   if (!url)
     return
-  const result = await startTask(url, tab?.title)
-  if (result.ok)
-    await openSidePanelInTab(tab?.id)
-  else
-    console.warn('右键启动失败：', result.error)
+  const panel = openSidePanelInTab(tab?.id)
+  const result = await collectPage({ url, title: info.linkUrl ? undefined : tab?.title })
+  await panel
+  if (tab?.id !== undefined) {
+    await browser.action.setBadgeText({ tabId: tab.id, text: result.ok ? '✓' : '!' })
+    await browser.action.setTitle({ tabId: tab.id, title: result.ok ? result.task.message : result.error })
+  }
 })
 
 // content script 占位握手 —— 未来可扩展为查询当前任务等

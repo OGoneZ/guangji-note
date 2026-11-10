@@ -6,6 +6,7 @@ prose.
 """
 
 import io
+import hashlib
 from datetime import datetime
 import mimetypes
 import shutil
@@ -20,7 +21,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.db.engine import get_db
@@ -153,6 +154,16 @@ def list_items(
     return R.success(data=data)
 
 
+@router.post("/library/items/preview")
+def preview_item(body: CreateItemRequest, db: Session = Depends(get_db)):
+    try:
+        return R.success(data=lib.preview_item(db, body.url))
+    except lib.LibraryError as err:
+        return failure(err)
+    except ValueError as err:
+        return failure(lib.LibraryError("invalid_link", str(err)))
+
+
 @router.post("/library/items")
 def create_item(body: CreateItemRequest, db: Session = Depends(get_db)):
     try:
@@ -178,25 +189,29 @@ def create_item(body: CreateItemRequest, db: Session = Depends(get_db)):
     # Queue follow-up work only after the item exists. A failure here surfaces
     # as a failed job, never as a lost collection.
     jobs = []
-    if body.archive or body.note:
+    warnings = []
+    can_process = item["kind"] != "link" or item["platform"] == "xiaohongshu"
+    steps = [
+        ("保存本地副本", body.archive and can_process and item["archive_status"] != "ready",
+         job_service.enqueue_archive, {"max_height": body.max_height()}),
+        ("生成笔记", body.note and can_process and item["note_status"] != "ready",
+         job_service.enqueue_note,
+         {"style": body.style, "provider_id": body.provider_id, "model_name": body.model_name}),
+    ]
+    for label, requested, enqueue, payload in steps:
+        if not requested:
+            continue
         try:
-            if body.archive:
-                archive_job, _ = job_service.enqueue_archive(
-                    db, item["id"], {"max_height": body.max_height()}
-                )
-                jobs.append(job_service.job_dto(archive_job))
-            if body.note:
-                note_job, _ = job_service.enqueue_note(
-                    db, item["id"],
-                    {"style": body.style, "provider_id": body.provider_id, "model_name": body.model_name},
-                )
-                jobs.append(job_service.job_dto(note_job))
+            job, _ = enqueue(db, item["id"], payload)
+            result = job_service.job_dto(job)
             db.commit()
+            jobs.append(result)
         except Exception:  # noqa: BLE001
             db.rollback()
-            logger.exception("enqueue follow-up jobs failed")
+            warnings.append(f"{label}未能排队，可在详情页重试")
+            logger.exception("enqueue follow-up job failed: %s", label)
     return R.success(
-        data={"item": item, "created": created, "jobs": jobs},
+        data={"item": item, "created": created, "jobs": jobs, "warnings": warnings},
         msg="已加入收藏库" if created else "这条内容已在收藏库",
     )
 
@@ -336,9 +351,19 @@ def archive_item(item_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/library/jobs")
-def get_jobs(item_id: str = "", limit: int = 50, db: Session = Depends(get_db)):
-    jobs = job_service.list_jobs(db, item_id=item_id, limit=limit)
+def get_jobs(item_id: str = "", limit: int = 50, current: bool = False, db: Session = Depends(get_db)):
+    jobs = job_service.list_jobs(db, item_id=item_id, limit=limit, current=current)
     return R.success(data=[job_service.job_dto(job) for job in jobs])
+
+
+@router.get("/library/queue")
+def queue(
+    tab: Literal["active", "attention", "history"] = "active",
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    return R.success(data=job_service.queue_view(db, tab, offset, limit))
 
 
 @router.post("/library/jobs/{job_id}/cancel")
@@ -606,6 +631,20 @@ def list_notes(item_id: str, db: Session = Depends(get_db)):
     return R.success(data=note_service.list_notes(db, item_id))
 
 
+@router.put("/library/items/{item_id}/notes/{version_id}/default")
+def set_default_note(item_id: str, version_id: str, db: Session = Depends(get_db)):
+    try:
+        item = lib.get_item(db, item_id)
+    except lib.LibraryError as err:
+        return failure(err)
+    version = db.get(lib.NoteVersion, version_id)
+    if version is None or version.item_id != item_id:
+        return JSONResponse(status_code=404, content={"code": "note_not_found", "msg": "笔记版本不存在", "data": None})
+    item.default_note_version_id = version.id
+    db.commit()
+    return R.success(data=note_service.list_notes(db, item_id))
+
+
 @router.get("/library/items/{item_id}/notes/{version_id}")
 def get_note(item_id: str, version_id: str, db: Session = Depends(get_db)):
     try:
@@ -842,6 +881,13 @@ def patch_preferences(body: PreferencesRequest, db: Session = Depends(get_db)):
 # trash maintenance
 # --------------------------------------------------------------------------
 
+def _trash_snapshot(rows) -> str:
+    digest = hashlib.sha256()
+    for item in sorted(rows, key=lambda row: row.id):
+        digest.update(f"{item.id}:{item.trashed_at.isoformat()}\n".encode())
+    return digest.hexdigest()
+
+
 @router.get("/library/trash/preview")
 def trash_preview(db: Session = Depends(get_db)):
     from app.db.models.library import LibraryItem
@@ -860,11 +906,11 @@ def trash_preview(db: Session = Depends(get_db)):
                     total_bytes += (Path(root) / name).stat().st_size
                 except OSError:
                     continue
-    return R.success(data={"items": len(rows), "files": files, "bytes": total_bytes})
+    return R.success(data={"items": len(rows), "files": files, "bytes": total_bytes, "snapshot": _trash_snapshot(rows)})
 
 
 @router.post("/library/trash/purge")
-def trash_purge(confirm: bool = False, db: Session = Depends(get_db)):
+def trash_purge(confirm: bool = False, snapshot: str | None = None, db: Session = Depends(get_db)):
     """Permanently remove trashed items and their archive folders.
 
     Requires an explicit ``confirm`` flag: this is the only destructive action
@@ -879,7 +925,13 @@ def trash_purge(confirm: bool = False, db: Session = Depends(get_db)):
             content={"code": "confirmation_required", "msg": "清空回收站需要显式确认", "data": None},
         )
 
+    # Serialize the confirmed snapshot with restores and newly trashed items.
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(text("BEGIN IMMEDIATE"))
     rows = db.execute(select(LibraryItem).where(LibraryItem.trashed_at.is_not(None))).scalars().all()
+    if snapshot is not None and snapshot != _trash_snapshot(rows):
+        db.rollback()
+        return failure(lib.LibraryError("trash_changed", "回收站已变化，请重新确认清空范围", 409))
     removed_items = 0
     removed_dirs = 0
     for item in rows:
@@ -890,10 +942,11 @@ def trash_purge(confirm: bool = False, db: Session = Depends(get_db)):
             except OSError:
                 # A locked or already-removed folder must not block the purge.
                 logger.warning("trash purge could not remove %s", folder)
+                continue
             removed_dirs += 1
         db.delete(item)
         removed_items += 1
     # Deleting rows only flushes to the transaction; without the commit the
     # session closes and rolls everything back.
     db.commit()
-    return R.success(data={"items": removed_items, "folders": removed_dirs}, msg="回收站已清空")
+    return R.success(data={"items": removed_items, "folders": removed_dirs, "remaining": len(rows) - removed_items}, msg="回收站已清空")

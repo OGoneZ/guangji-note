@@ -1,9 +1,12 @@
+import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, HardDrive, Loader2, ShieldCheck, Trash2 } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { ArrowLeft, HardDrive, ShieldCheck } from 'lucide-react'
+import { Link, useLocation } from 'react-router-dom'
 import toast from 'react-hot-toast'
+import TrashMaintenance from '@/components/library/TrashMaintenance'
 import LibrarySelect from '@/components/library/LibrarySelect'
-import { getFacets, getPreferences, getStorage, purgeTrash, trashPreview, updatePreferences } from '@/services/library'
+import ReadError from '@/components/library/ReadError'
+import { getFacets, getPreferences, getStorage, updatePreferences } from '@/services/library'
 import { queryKeys } from '@/lib/queryClient'
 import { useViewPreferences } from '@/hooks/useViewPreferences'
 import AiSection from './components/AiSection'
@@ -17,10 +20,13 @@ function gb(bytes: number | undefined): string {
 
 export default function SettingsPage() {
   const queryClient = useQueryClient()
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash === '#ai' || hash === '#platforms') document.getElementById(hash.slice(1))?.scrollIntoView()
+  }, [hash])
   const facets = useQuery({ queryKey: queryKeys.facets(), queryFn: getFacets })
   const storage = useQuery({ queryKey: ['library', 'storage'], queryFn: getStorage, retry: false })
   const preferences = useQuery({ queryKey: ['library', 'preferences'], queryFn: getPreferences })
-  const preview = useQuery({ queryKey: ['library', 'trash-preview'], queryFn: trashPreview })
   const { preferences: view, update: updateView } = useViewPreferences()
 
   const savePreferences = useMutation({
@@ -30,15 +36,6 @@ export default function SettingsPage() {
       queryClient.invalidateQueries({ queryKey: ['library', 'preferences'] })
     },
     onError: (err: { msg?: string }) => toast.error(err?.msg || '保存失败'),
-  })
-
-  const purge = useMutation({
-    mutationFn: purgeTrash,
-    onSuccess: result => {
-      toast.success(`回收站已清空（${result.items} 条）`)
-      queryClient.invalidateQueries({ queryKey: ['library'] })
-    },
-    onError: (err: { msg?: string }) => toast.error(err?.msg || '清空失败'),
   })
 
   const prefs = preferences.data
@@ -82,7 +79,9 @@ export default function SettingsPage() {
           <h2 className="text-[15px] font-semibold">内容与归档</h2>
           <p className="mt-1 text-[11px] text-muted">这些默认值决定「收集内容」弹窗的初始勾选，随时可以单次覆盖。</p>
 
-          <div className="mt-4 divide-y divide-line">
+          {(preferences.isError || preferences.isPaused) && <ReadError message="暂时无法读取收藏偏好，请重试后再编辑。" retry={() => void preferences.refetch()} pending={preferences.isFetching} />}
+          {preferences.isPending && !preferences.isPaused && <p role="status" className="text-muted mt-3 text-sm">正在读取收藏偏好…</p>}
+          {prefs && <fieldset disabled={preferences.isError || preferences.isPaused || savePreferences.isPending} className="mt-4 min-w-0 divide-y divide-line">
             <label className="flex items-center justify-between gap-4 py-3">
               <span>
                 <span className="block text-[12px] text-ink">默认保存本地副本</span>
@@ -140,7 +139,7 @@ export default function SettingsPage() {
                 {storage.data ? `${storage.data.max_height}p` : '—'}
               </span>
             </div>
-          </div>
+          </fieldset>}
         </section>
 
         <section className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">
@@ -221,29 +220,7 @@ export default function SettingsPage() {
             <p className="mt-1 text-[11px] leading-relaxed text-muted">
               收藏的删除只是移入回收站。清空会同时删除这些内容在本地归档目录里的文件，不可恢复。
             </p>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-ink-soft">
-              {preview.isPending ? (
-                <span className="inline-flex items-center gap-1.5 text-muted">
-                  <Loader2 className="h-3 w-3 animate-spin" /> 统计中…
-                </span>
-              ) : (
-                <span>
-                  {preview.data?.items ?? 0} 条内容 · {preview.data?.files ?? 0} 个文件 · {gb(preview.data?.bytes)}
-                </span>
-              )}
-              <button
-                type="button"
-                disabled={!preview.data?.items || purge.isPending}
-                onClick={() => {
-                  if (!window.confirm(`确定清空回收站的 ${preview.data?.items} 条内容和本地文件？此操作不可恢复。`)) return
-                  purge.mutate()
-                }}
-                className="lib-focus ml-auto inline-flex items-center gap-1 rounded border border-line px-2 py-1 text-warn hover:bg-[#f7ece6] disabled:opacity-40"
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                清空回收站
-              </button>
-            </div>
+            <TrashMaintenance />
           </div>
         </section>
 

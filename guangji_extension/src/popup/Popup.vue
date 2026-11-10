@@ -1,346 +1,251 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { detectPlatform } from '~/logic/platform'
+import { sendMessage } from 'webext-bridge/popup'
+import BrandLogo from '~/components/BrandLogo.vue'
+import { type CollectionPreview, collectionDetailUrl, getTaskStatus, isModelConfigured, listLibraryCollections, previewLibraryCollection } from '~/logic/api'
+import { collectionPlatform } from '~/logic/platform'
 import { settings, settingsReady, tasks, tasksReady, upsertTask } from '~/logic/storage'
-import { generateNote, getTaskStatus, resolveImageUrl } from '~/logic/api'
-import { NOTE_FORMATS, NOTE_STYLES, type NoteFormat, type TaskRecord } from '~/logic/types'
-import { getTaskDisplayTitle, normalizeVideoTitle } from '~/logic/task-display'
+import { getTaskDisplayTitle } from '~/logic/task-display'
+import type { CollectPageResult, TaskRecord } from '~/logic/types'
 
-const tabUrl = ref<string>('')
-const tabTitle = ref<string>('')
-const tabId = ref<number | undefined>(undefined)
-const platform = computed(() => detectPlatform(tabUrl.value))
-const supported = computed(() => platform.value !== null)
-
+const tab = ref<{ url?: string, title?: string }>()
+const platform = computed(() => collectionPlatform(tab.value?.url ?? ''))
+const collections = ref<{ id: string, name: string }[]>([])
+const collectionId = ref('')
+const archive = ref(true)
+const note = ref(false)
+const verifiedModel = ref('')
+const modelError = ref('')
+const modelChecking = ref(false)
+const modelSelection = () => JSON.stringify([settings.value.backendUrl, settings.value.providerId, settings.value.modelName])
+const canNote = computed(() => Boolean(verifiedModel.value && verifiedModel.value === modelSelection()))
+async function verifyModel() {
+  const selection = modelSelection()
+  modelChecking.value = true
+  modelError.value = ''
+  verifiedModel.value = ''
+  try {
+    if (await isModelConfigured(settings.value.providerId, settings.value.modelName)) {
+      if (selection === modelSelection())
+        verifiedModel.value = selection
+    }
+    else if (settings.value.providerId && settings.value.modelName) {
+      modelError.value = '所选模型已不可用，请在设置中重新选择。'
+    }
+  }
+  catch { modelError.value = '暂时无法验证模型配置。仍可收藏，或重试后生成笔记。' }
+  finally { modelChecking.value = false }
+  return canNote.value
+}
 const submitting = ref(false)
-const errorMsg = ref('')
-const activeTaskId = ref<string>('')
-const activeTask = computed<TaskRecord | undefined>(() => tasks.value?.find(t => t.taskId === activeTaskId.value))
+const error = ref('')
+const collectionError = ref(false)
+const preview = ref<CollectionPreview>()
+const previewError = ref('')
+const existing = computed(() => preview.value?.existing)
+const canArchive = computed(() => (preview.value?.kind !== 'link' || preview.value?.platform === 'xiaohongshu')
+  && !['ready', 'queued', 'running', 'verifying'].includes(existing.value?.archive_status ?? ''))
+const canGenerate = computed(() => canNote.value && (preview.value?.kind !== 'link' || preview.value?.platform === 'xiaohongshu')
+  && !['ready', 'queued', 'running'].includes(existing.value?.note_status ?? ''))
+const existingUrl = computed(() => existing.value ? collectionDetailUrl(existing.value.id) : undefined)
+const showMissing = computed(() => (archive.value && canArchive.value) || (note.value && canGenerate.value))
 
-let pollTimer: ReturnType<typeof setTimeout> | null = null
-
-async function loadActiveTab() {
-  try {
-    const [tab] = await browser.tabs.query({ active: true, currentWindow: true })
-    tabUrl.value = tab?.url ?? ''
-    tabTitle.value = tab?.title ?? ''
-    tabId.value = tab?.id
-  }
-  catch (e) {
-    console.warn('无法读取当前 tab:', e)
-  }
-}
-
-async function poll(taskId: string) {
-  try {
-    const res = await getTaskStatus(taskId)
-    upsertTask({
-      taskId,
-      videoUrl: activeTask.value?.videoUrl ?? tabUrl.value,
-      platform: (activeTask.value?.platform ?? platform.value)!,
-      status: res.status,
-      message: res.message,
-      createdAt: activeTask.value?.createdAt ?? Date.now(),
-      updatedAt: Date.now(),
-      result: res.result ?? activeTask.value?.result,
-      title: activeTask.value?.title || normalizeVideoTitle(tabTitle.value),
-    })
-    if (res.status !== 'SUCCESS' && res.status !== 'FAILED')
-      pollTimer = setTimeout(() => poll(taskId), 3000)
-  }
-  catch (e) {
-    errorMsg.value = (e as Error).message
-    pollTimer = setTimeout(() => poll(taskId), 5000)
-  }
-}
-
-async function start() {
-  errorMsg.value = ''
-  if (!supported.value) {
-    errorMsg.value = '当前页面不是支持的视频链接'
+async function loadPreview() {
+  const url = tab.value?.url
+  if (!url || !platform.value)
     return
-  }
-  submitting.value = true
+  previewError.value = ''
   try {
-    // B 站：在用户浏览器里直接抓字幕（带本地登录态 cookie），跳过后端的 download_subtitles 与音频转写
-    const wantsNote = Boolean(settings.value.providerId && settings.value.modelName)
-    const formats = settings.value.formats || []
-    const { task_id } = await generateNote({
-      video_url: tabUrl.value,
-      platform: platform.value!,
-      quality: settings.value.quality,
-      provider_id: settings.value.providerId,
-      model_name: settings.value.modelName,
-      // backend VideoRequest 同时接受 format 数组与 screenshot/link 单独布尔，从 formats 派生保持单一真相源
-      format: [...formats],
-      screenshot: formats.includes('screenshot'),
-      link: formats.includes('link'),
-      style: settings.value.style || undefined,
-      extras: settings.value.extras || undefined,
-      video_understanding: settings.value.video_understanding || undefined,
-      video_interval: settings.value.video_understanding ? settings.value.video_interval : undefined,
-      grid_size: settings.value.video_understanding ? settings.value.grid_size : undefined,
-      note: wantsNote,
-    })
-    activeTaskId.value = task_id
-    upsertTask({
-      taskId: task_id,
-      videoUrl: tabUrl.value,
-      platform: platform.value!,
-      status: 'PENDING',
-      message: wantsNote ? '已收藏，正在处理' : '已收藏，正在归档',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      title: normalizeVideoTitle(tabTitle.value),
-    })
-    poll(task_id)
-    // 提交后顺手把侧边栏拉起来，免得用户来回切窗口
-    openSidePanel()
+    preview.value = await previewLibraryCollection(url)
   }
-  catch (e) {
-    errorMsg.value = (e as Error).message
+  catch (reason) { previewError.value = (reason as Error).message }
+}
+const active = ref<TaskRecord>()
+const warnings = ref<string[]>([])
+const detailUrl = computed(() => active.value ? collectionDetailUrl(active.value.taskId) : undefined)
+let pollTimer: ReturnType<typeof setTimeout> | undefined
+let closed = false
+
+async function loadCollections() {
+  collectionError.value = false
+  try {
+    collections.value = await listLibraryCollections()
   }
-  finally {
-    submitting.value = false
+  catch { collectionError.value = true }
+}
+
+async function poll(id: string) {
+  try {
+    const result = await getTaskStatus(id)
+    if (closed || active.value?.taskId !== id)
+      return
+    active.value = { ...active.value, status: result.status, message: result.message, updatedAt: Date.now() }
+    upsertTask(active.value)
+    if (result.status === 'SUCCESS' || result.status === 'FAILED')
+      return
   }
+  catch {
+    if (closed || active.value?.taskId !== id)
+      return
+    active.value = { ...active.value, message: '收藏已保存，正在重新连接处理队列' }
+  }
+  pollTimer = setTimeout(() => poll(id), 3000)
+}
+
+function show(task: TaskRecord, refresh: boolean) {
+  clearTimeout(pollTimer)
+  active.value = task
+  if (refresh || (task.status !== 'SUCCESS' && task.status !== 'FAILED'))
+    void poll(task.taskId)
+}
+
+async function collect(mode: 'save' | 'organize' | 'missing') {
+  if (!tab.value?.url || !platform.value || !preview.value || submitting.value)
+    return
+  submitting.value = true
+  error.value = ''
+  warnings.value = []
+  try {
+    if (mode !== 'organize' && note.value && !await verifyModel()) {
+      note.value = false
+      throw new Error(`${modelError.value || '请选择可用模型后再生成笔记'} 已取消本次笔记选项，可再次点击只收藏。`)
+    }
+    const result = await sendMessage('guangji-start', {
+      url: tab.value.url,
+      title: tab.value.title,
+      archive: mode !== 'organize' && archive.value && canArchive.value,
+      note: mode !== 'organize' && note.value && canGenerate.value,
+      collectionId: mode !== 'missing' ? collectionId.value : undefined,
+    }, 'background') as CollectPageResult
+    if (result.ok) {
+      warnings.value = result.warnings
+      show(result.task, false)
+      void loadPreview()
+    }
+    else {
+      error.value = result.error
+    }
+  }
+  catch (reason) { error.value = (reason as Error).message }
+  finally { submitting.value = false }
 }
 
 function openOptions() {
-  browser.runtime.openOptionsPage()
-}
-
-function toggleFormat(value: NoteFormat, checked: boolean) {
-  const cur = settings.value.formats || []
-  settings.value.formats = checked
-    ? Array.from(new Set([...cur, value]))
-    : cur.filter(v => v !== value)
-}
-
-async function openSidePanel() {
-  // 只能在用户操作触发的同步上下文里调，且需要明确的 tabId
-  try {
-    const target = tabId.value ?? (await browser.tabs.query({ active: true, currentWindow: true }))[0]?.id
-    if (target == null)
-      return
-    // @ts-expect-error sidePanel 类型在 polyfill 中不全
-    if (typeof chrome !== 'undefined' && chrome.sidePanel?.open)
-      // @ts-expect-error see above
-      await chrome.sidePanel.open({ tabId: target })
-  }
-  catch (err) {
-    console.warn('打开侧边栏失败:', err)
-  }
-}
-
-function selectTask(id: string) {
-  activeTaskId.value = id
-  const t = tasks.value?.find(x => x.taskId === id)
-  if (t && t.status !== 'SUCCESS' && t.status !== 'FAILED')
-    poll(id)
-}
-
-const activeCover = computed(() => activeTask.value?.result?.audio_meta?.cover_url as string | undefined)
-const activeTitle = computed(() => getTaskDisplayTitle(activeTask.value, tabTitle.value))
-
-function fmtTime(ts?: number) {
-  if (!ts)
-    return ''
-  const d = new Date(ts)
-  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  void browser.runtime.openOptionsPage()
 }
 
 onMounted(async () => {
   await Promise.all([settingsReady, tasksReady])
-  await loadActiveTab()
-  const running = tasks.value?.find(t => t.status !== 'SUCCESS' && t.status !== 'FAILED')
-  if (running) {
-    activeTaskId.value = running.taskId
-    poll(running.taskId)
+  archive.value = settings.value.archiveOnCollect ?? true
+  try {
+    const [current] = await browser.tabs.query({ active: true, currentWindow: true })
+    tab.value = current
   }
+  catch { error.value = '无法读取当前页面' }
+  void loadCollections()
+  void loadPreview()
+  await verifyModel()
+  note.value = canNote.value && (settings.value.noteOnCollect ?? true)
+  const previous = tasks.value.find(task => task.videoUrl === tab.value?.url)
+  if (previous)
+    show(previous, true)
 })
 
 onUnmounted(() => {
-  if (pollTimer)
-    clearTimeout(pollTimer)
+  closed = true
+  clearTimeout(pollTimer)
 })
 </script>
 
 <template>
-  <main class="w-[400px] p-3 text-sm text-gray-800 flex flex-col gap-3 bg-white">
-    <header class="flex items-center justify-between">
+  <main class="w-[360px] p-4 text-sm text-ink flex flex-col gap-3 bg-canvas">
+    <header class="flex items-center justify-between gap-2">
       <div class="flex items-center gap-2">
-        <span class="font-semibold text-base">广记</span>
-        <PlatformBadge :platform="platform" />
+        <BrandLogo :size="28" /><PlatformBadge :platform="platform" />
       </div>
-      <button class="text-xs text-gray-500 hover:text-gray-800" @click="openOptions">设置</button>
+      <button type="button" class="text-xs text-gray-600 underline" @click="openOptions">
+        设置
+      </button>
     </header>
-
-    <div class="text-xs text-gray-500 truncate" :title="normalizeVideoTitle(tabTitle) || tabUrl">
-      {{ normalizeVideoTitle(tabTitle) || tabUrl || '当前没有打开的标签页' }}
+    <p class="break-words">
+      {{ tab?.title || tab?.url || '当前没有可收藏的网页' }}
+    </p>
+    <p v-if="platform && !preview && !previewError" class="text-xs text-gray-600" role="status">
+      正在识别链接…
+    </p>
+    <p v-if="previewError" class="text-xs text-red-700" role="alert">
+      {{ previewError }} <button type="button" class="underline" @click="loadPreview">
+        重新识别
+      </button>
+    </p>
+    <div v-if="existing" class="text-xs text-gray-700">
+      {{ existing.trashed ? '这条收藏在回收站里' : '这条内容已在收藏库' }}
+      <a v-if="existingUrl" :href="existingUrl" target="_blank" rel="noreferrer" class="text-brand underline">打开已有收藏</a>
     </div>
-
-    <div v-if="!supported" class="text-xs text-amber-700 bg-amber-50 p-2 rounded">
-      当前页面不是 广记 支持的视频链接（Bilibili / YouTube / Douyin / Kuaishou）
-    </div>
-
-    <fieldset class="border rounded p-2 flex flex-col gap-2" :disabled="!supported || submitting">
-      <div class="grid grid-cols-2 gap-2 text-xs">
-        <label class="flex flex-col gap-1">
-          <span class="text-gray-600">画质</span>
-          <select v-model="settings.quality" class="border rounded px-1 py-0.5">
-            <option value="fast">快速</option>
-            <option value="medium">中等</option>
-            <option value="slow">高质</option>
-          </select>
-        </label>
-        <label class="flex flex-col gap-1">
-          <span class="text-gray-600">笔记风格</span>
-          <select v-model="settings.style" class="border rounded px-1 py-0.5">
-            <option v-for="s in NOTE_STYLES" :key="s.value" :value="s.value">{{ s.label }}</option>
-          </select>
-        </label>
-      </div>
-
-      <div class="flex flex-col gap-1 text-xs">
-        <span class="text-gray-600">输出形式</span>
-        <div class="flex flex-wrap gap-x-3 gap-y-1">
-          <label v-for="f in NOTE_FORMATS" :key="f.value" class="flex items-center gap-1">
-            <input
-              type="checkbox"
-              :checked="(settings.formats || []).includes(f.value)"
-              @change="toggleFormat(f.value, ($event.target as HTMLInputElement).checked)"
-            >
-            {{ f.label }}
-          </label>
-        </div>
-      </div>
-
-      <details class="text-xs">
-        <summary class="cursor-pointer text-gray-500">高级</summary>
-        <label class="flex flex-col gap-1 mt-2">
-          <span class="text-gray-600">额外提示词（追加到 prompt 末尾）</span>
-          <textarea
-            v-model="settings.extras"
-            class="border rounded px-1 py-1 resize-y"
-            rows="2"
-            placeholder="例如：重点关注游戏开发部分；保留所有专业术语原文"
-          />
-        </label>
-        <label class="flex items-center gap-2 mt-2">
-          <input v-model="settings.video_understanding" type="checkbox">
-          <span class="text-gray-600">启用视频理解（抽帧拼图喂视觉模型）</span>
-        </label>
-        <div v-if="settings.video_understanding" class="grid grid-cols-3 gap-2 mt-2">
-          <label class="flex flex-col gap-1">
-            <span class="text-gray-600">抽帧间隔(秒)</span>
-            <input
-              v-model.number="settings.video_interval"
-              type="number" min="1" max="30"
-              class="border rounded px-1 py-0.5"
-            >
-          </label>
-          <label class="flex flex-col gap-1">
-            <span class="text-gray-600">拼图行</span>
-            <input
-              :value="settings.grid_size?.[0] ?? 2"
-              type="number" min="1" max="10"
-              class="border rounded px-1 py-0.5"
-              @input="settings.grid_size = [Number(($event.target as HTMLInputElement).value) || 2, settings.grid_size?.[1] ?? 2]"
-            >
-          </label>
-          <label class="flex flex-col gap-1">
-            <span class="text-gray-600">拼图列</span>
-            <input
-              :value="settings.grid_size?.[1] ?? 2"
-              type="number" min="1" max="10"
-              class="border rounded px-1 py-0.5"
-              @input="settings.grid_size = [settings.grid_size?.[0] ?? 2, Number(($event.target as HTMLInputElement).value) || 2]"
-            >
-          </label>
-        </div>
-        <p v-if="settings.video_understanding" class="text-amber-700 mt-1">
-          ⚠ 需要选择视觉模型（GPT-4o / Gemini / Claude 等），文字模型会忽略图片
-        </p>
-      </details>
-
-      <div class="text-xs text-gray-600">
-        <span v-if="settings.providerId && settings.modelName">
-          模型：{{ settings.modelName }}
-        </span>
-        <span v-else class="text-amber-700">
-          ⚠ 未选择供应商/模型，
-          <button class="underline" @click="openOptions">去设置</button>
-        </span>
-      </div>
-
-      <button class="btn-primary" :disabled="!supported || submitting" @click="start">
-        {{ submitting ? '提交中…' : '生成笔记' }}
+    <fieldset class="rounded border p-3 flex flex-col gap-3" :disabled="!platform || submitting">
+      <legend class="px-1 text-xs text-gray-600">
+        收藏选项
+      </legend>
+      <label class="flex items-center gap-2">
+        收藏夹
+        <select v-model="collectionId" class="flex-1 border rounded p-1" aria-label="收藏夹">
+          <option value="">未分类</option>
+          <option v-for="folder in collections" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
+        </select>
+      </label>
+      <p v-if="collectionError" class="text-xs text-amber-800">
+        暂时无法读取收藏夹。<button type="button" class="underline" @click="loadCollections">
+          重试
+        </button>
+      </p>
+      <label class="flex items-center gap-2"><input :checked="archive && canArchive" type="checkbox" :disabled="!canArchive" @change="archive = ($event.target as HTMLInputElement).checked">保存本地副本</label>
+      <label class="flex items-center gap-2"><input :checked="note && canGenerate" type="checkbox" :disabled="!canGenerate" @change="note = ($event.target as HTMLInputElement).checked">同时生成 AI 笔记</label>
+      <p v-if="!canNote" class="text-xs text-gray-600">
+        {{ modelChecking ? '正在验证模型…' : modelError || '在设置中选择模型后可生成笔记。' }}
+        <button v-if="modelError" type="button" class="underline" :disabled="modelChecking" @click="verifyModel">
+          重试验证
+        </button>
+      </p>
+      <button
+        type="button" class="rounded bg-brand hover:bg-brand-strong px-3 py-2 text-white disabled:opacity-50"
+        :disabled="!preview || submitting || (!!existing && !existing.trashed && !collectionId)"
+        @click="collect(existing ? 'organize' : 'save')"
+      >
+        {{ submitting ? '正在收藏…' : existing?.trashed ? '恢复收藏' : existing ? '加入所选收藏夹' : '收藏当前页' }}
+      </button>
+      <button
+        v-if="existing && showMissing" type="button" class="rounded border px-3 py-2"
+        :disabled="submitting" @click="collect('missing')"
+      >
+        补做选中的步骤
       </button>
     </fieldset>
-
-    <div v-if="errorMsg" class="text-xs text-red-600 break-words">
-      {{ errorMsg }}
-    </div>
-
-    <section v-if="activeTask" class="flex flex-col gap-2">
-      <div v-if="activeCover || activeTitle" class="flex gap-3 items-start">
-        <img
-          v-if="activeCover"
-          :src="resolveImageUrl(activeCover)"
-          class="w-20 h-12 object-cover rounded border bg-gray-100 shrink-0"
-          alt="cover"
-          @error="($event.target as HTMLImageElement).style.display = 'none'"
-        >
-        <div class="flex-1 min-w-0">
-          <div class="text-sm font-medium leading-snug line-clamp-2 break-words" :title="activeTitle">
-            {{ activeTitle || '（未取到标题）' }}
-          </div>
-          <div class="text-xs text-gray-400 mt-0.5">
-            {{ fmtTime(activeTask.updatedAt) }}
-          </div>
-        </div>
-      </div>
-
-      <TaskProgress :status="activeTask.status" :message="activeTask.message" />
-
-      <button
-        v-if="activeTask.status === 'SUCCESS'"
-        class="btn-primary"
-        @click="openSidePanel"
-      >
-        在侧边栏查看笔记 / 思维导图 / AI 问答
-      </button>
-      <button
-        v-else
-        class="btn-secondary"
-        @click="openSidePanel"
-      >
-        在侧边栏看进度
-      </button>
+    <p v-if="error" role="alert" class="text-xs text-red-700 break-words">
+      {{ error }}
+    </p>
+    <section v-if="active" class="rounded border p-3 grid gap-1" role="status">
+      <p class="font-medium break-words">
+        {{ getTaskDisplayTitle(active) }}
+      </p>
+      <p class="text-xs text-gray-600 break-words">
+        {{ active.message }}
+      </p>
+      <p v-for="warning in warnings" :key="warning" class="text-xs text-amber-800">
+        {{ warning }}
+      </p>
+      <a v-if="detailUrl" :href="detailUrl" target="_blank" rel="noreferrer" class="text-xs text-brand underline">打开这条收藏</a>
     </section>
-
-    <details v-if="(tasks?.length ?? 0) > 0" class="text-xs">
-      <summary class="cursor-pointer text-gray-500">最近任务（{{ tasks!.length }}）</summary>
-      <ul class="mt-1 flex flex-col gap-1 max-h-32 overflow-auto">
-        <li
-          v-for="t in tasks"
-          :key="t.taskId"
-          class="flex justify-between items-center gap-2 px-1 py-0.5 rounded hover:bg-gray-100 cursor-pointer"
-          :class="{ 'bg-blue-50': t.taskId === activeTaskId }"
-          @click="selectTask(t.taskId)"
-        >
-          <span class="truncate flex-1" :title="getTaskDisplayTitle(t)">
-            {{ getTaskDisplayTitle(t) }}
-          </span>
-          <span class="text-gray-500 shrink-0">{{ t.status }}</span>
+    <details v-if="tasks.length">
+      <summary class="text-xs cursor-pointer text-gray-600">
+        最近收藏（{{ tasks.length }}）
+      </summary>
+      <ul class="mt-1 max-h-32 overflow-auto">
+        <li v-for="task in tasks" :key="task.taskId">
+          <button type="button" class="py-1 text-xs text-left hover:underline" @click="warnings = []; show(task, true)">
+            {{ getTaskDisplayTitle(task) }}
+          </button>
         </li>
       </ul>
     </details>
   </main>
 </template>
-
-<style>
-.btn-primary { @apply bg-blue-600 text-white px-3 py-1.5 rounded hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed text-sm; }
-.btn-secondary { @apply bg-gray-100 text-gray-700 px-2 py-1 rounded hover:bg-gray-200 text-xs; }
-.line-clamp-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-</style>

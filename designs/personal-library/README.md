@@ -1,6 +1,6 @@
 # 广记 · 个人内容收藏库交互原型
 
-当前仓库：`/Users/zhubaoduo/dev/guangji-note`。完整改造实施方案见 [`../../docs/personal-library-redesign.md`](../../docs/personal-library-redesign.md)。
+这是收藏库改造时的独立交互原型，使用演示数据，不是生产入口。设计与实施记录见 [收藏库改造方案](../../docs/personal-library-redesign.md)，当前应用说明见 [项目 README](../../README.md)。
 
 ## 统一选择控件
 
@@ -49,7 +49,7 @@ python3 -m http.server 4317 --bind 127.0.0.1 --directory designs/personal-librar
 
 首页以统一内容实体而不是生成任务为中心；收藏、媒体归档、转写和笔记是独立状态。文件未来保存在后端电脑 / NAS。通过可靠媒体校验后才显示「已归档」，归档失败仍保留收藏与笔记。
 
-现有 `backend/collection/server.py` 和 `backend/app/services/video_archive.py` 仅作技术参考。按全新产品建立唯一收藏库首页、新 API、单一服务端数据库与统一设置，不保留旧工作区、旧接口或历史导入层。schema 版本化只为未来升级，不承担旧数据迁移。
+生产实现现位于 `guangji_frontend/src/pages/LibraryPage/`、`ContentDetailPage/` 与 `backend/app/routers/library.py`。本节保留原型设计取舍；原型中可点击的操作不等同于生产功能已完成，当前状态以应用和测试为准。
 
 ## 验证
 

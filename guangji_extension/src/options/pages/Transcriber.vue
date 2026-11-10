@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   downloadTranscriberModel,
   getTranscriberConfig,
@@ -22,30 +22,45 @@ const selSize = ref<WhisperModelSize>('medium')
 
 const loading = ref(false)
 const saving = ref(false)
+const configError = ref('')
+const modelsError = ref('')
+const downloading = ref('')
+let pollTimer: ReturnType<typeof setTimeout> | undefined
+let closed = false
 const message = ref<{ kind: 'ok' | 'err' | 'idle', text: string }>({ kind: 'idle', text: '' })
 
 const isWhisperLike = computed(() => selType.value === 'fast-whisper' || selType.value === 'mlx-whisper')
 
+async function refreshModels() {
+  clearTimeout(pollTimer)
+  try {
+    status.value = await getTranscriberModelsStatus()
+    modelsError.value = ''
+  }
+  catch (e) { modelsError.value = `无法读取下载状态：${(e as Error).message}` }
+  if (!closed && (modelsError.value || [...(status.value?.whisper ?? []), ...(status.value?.mlx_whisper ?? [])].some(row => row.downloading)))
+    pollTimer = setTimeout(refreshModels, 3000)
+}
+
 async function refresh() {
   loading.value = true
-  message.value = { kind: 'idle', text: '' }
+  configError.value = ''
   try {
-    const [cfg, st] = await Promise.all([getTranscriberConfig(), getTranscriberModelsStatus()])
+    const cfg = await getTranscriberConfig()
     config.value = cfg
-    status.value = st
     selType.value = cfg.transcriber_type
     if (cfg.whisper_model_size)
       selSize.value = cfg.whisper_model_size
   }
-  catch (e) {
-    message.value = { kind: 'err', text: `读取失败：${(e as Error).message}` }
-  }
-  finally {
-    loading.value = false
-  }
+  catch (e) { configError.value = `读取配置失败：${(e as Error).message}` }
+  finally { loading.value = false }
+  if (config.value)
+    await refreshModels()
 }
 
 async function save() {
+  if (!config.value || configError.value || loading.value || saving.value)
+    return
   saving.value = true
   message.value = { kind: 'idle', text: '保存中…' }
   try {
@@ -62,14 +77,18 @@ async function save() {
 }
 
 async function triggerDownload(size: WhisperModelSize) {
+  if (downloading.value || configError.value)
+    return
+  downloading.value = size
   try {
     await downloadTranscriberModel(size, selType.value === 'mlx-whisper' ? 'mlx-whisper' : 'fast-whisper')
     message.value = { kind: 'ok', text: `已开始下载 ${size}` }
-    await refresh()
+    await refreshModels()
   }
   catch (e) {
     message.value = { kind: 'err', text: `触发下载失败：${(e as Error).message}` }
   }
+  finally { downloading.value = '' }
 }
 
 const currentSizeStatus = computed<WhisperModelStatus[]>(() => {
@@ -79,20 +98,38 @@ const currentSizeStatus = computed<WhisperModelStatus[]>(() => {
 })
 
 onMounted(refresh)
+onUnmounted(() => {
+  closed = true
+  clearTimeout(pollTimer)
+})
 </script>
 
 <template>
   <div class="p-6 max-w-3xl">
-    <h1 class="text-xl font-bold mb-1">音频转写配置</h1>
+    <h1 class="text-xl font-bold mb-1">
+      音频转写配置
+    </h1>
     <p class="text-xs text-gray-500 mb-4">
       选择把视频音频转成文字的引擎。在线引擎（Groq / 必剪 / 快手）走第三方 API，本地 Whisper 需要先下载模型。
     </p>
 
-    <div v-if="loading" class="text-sm text-gray-500">加载中…</div>
+    <div v-if="configError" role="alert" class="mb-3 text-sm text-red-600">
+      {{ configError }} <button class="btn-secondary" :disabled="loading" @click="refresh">
+        重试读取
+      </button>
+    </div>
+    <p v-if="message.text" :role="message.kind === 'err' ? 'alert' : 'status'" class="mb-3 text-sm" :class="message.kind === 'err' ? 'text-red-600' : 'text-gray-600'">
+      {{ message.text }}
+    </p>
+    <div v-if="loading" role="status" class="text-sm text-gray-500">
+      加载中…
+    </div>
 
-    <template v-else-if="config">
+    <fieldset v-else-if="config" :disabled="saving || !!configError" class="min-w-0">
       <section class="section-card">
-        <h2 class="font-semibold">引擎</h2>
+        <h2 class="font-semibold">
+          引擎
+        </h2>
         <select v-model="selType" class="input">
           <option v-for="opt in config.available_types" :key="opt.value" :value="opt.value">
             {{ opt.label }}
@@ -104,37 +141,56 @@ onMounted(refresh)
       </section>
 
       <section v-if="isWhisperLike" class="section-card">
-        <h2 class="font-semibold">Whisper 模型大小</h2>
+        <h2 class="font-semibold">
+          Whisper 模型大小
+        </h2>
         <select v-model="selSize" class="input">
           <option v-for="s in config.whisper_model_sizes" :key="s" :value="s">
             {{ s }}
           </option>
         </select>
 
-        <h3 class="text-sm font-medium mt-2">下载状态</h3>
+        <h3 class="text-sm font-medium mt-2">
+          下载状态
+        </h3>
+        <p v-if="modelsError" role="alert" class="text-xs text-red-600">
+          {{ modelsError }} <button class="btn-secondary" @click="refreshModels">
+            重试读取状态
+          </button>
+        </p>
         <table class="text-sm w-full">
           <thead>
             <tr class="text-left text-gray-500">
-              <th class="py-1 font-normal">模型</th>
-              <th class="py-1 font-normal">本地</th>
-              <th class="py-1 font-normal">操作</th>
+              <th class="py-1 font-normal">
+                模型
+              </th>
+              <th class="py-1 font-normal">
+                本地
+              </th>
+              <th class="py-1 font-normal">
+                操作
+              </th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="row in currentSizeStatus" :key="row.model_size" class="border-t">
-              <td class="py-1">{{ row.model_size }}</td>
+              <td class="py-1">
+                {{ row.model_size }}
+              </td>
               <td class="py-1">
                 <span v-if="row.downloaded" class="tag bg-green-100 text-green-700">已下载</span>
                 <span v-else-if="row.downloading" class="tag bg-yellow-100 text-yellow-700">下载中…</span>
+                <span v-else-if="row.failed" class="tag bg-red-100 text-red-700" :title="row.error">下载失败：{{ row.error || '请重试' }}</span>
                 <span v-else class="tag bg-gray-100 text-gray-500">未下载</span>
               </td>
               <td class="py-1">
                 <button
                   v-if="!row.downloaded && !row.downloading"
                   class="btn-secondary"
+                  :disabled="!!downloading || !!modelsError"
                   @click="triggerDownload(row.model_size)"
                 >
-                  下载
+                  {{ downloading === row.model_size ? '正在开始…' : row.failed ? '重试下载' : '下载' }}
                 </button>
               </td>
             </tr>
@@ -146,17 +202,10 @@ onMounted(refresh)
         <button class="btn-primary" :disabled="saving" @click="save">
           {{ saving ? '保存中…' : '保存配置' }}
         </button>
-        <button class="btn-secondary" @click="refresh">刷新</button>
-        <span
-          v-if="message.text"
-          class="text-xs"
-          :class="{
-            'text-green-700': message.kind === 'ok',
-            'text-red-600': message.kind === 'err',
-            'text-gray-500': message.kind === 'idle',
-          }"
-        >{{ message.text }}</span>
+        <button class="btn-secondary" @click="refresh">
+          刷新
+        </button>
       </section>
-    </template>
+    </fieldset>
   </div>
 </template>

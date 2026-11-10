@@ -16,12 +16,13 @@ interface Props {
   lastError?: string | null
   /** 重新走一遍 useCheckBackend 的轮询（不重启 sidecar） */
   onRetry?: () => void
+  onShowCache?: () => void
 }
 
 // 加载中 + 启动失败两个状态合并在一个 dialog 里。
 // 失败态比加载态更紧急：用户能看到具体原因 + 一键重启 + 一键复制日志去 issue，
 // 而不是面对一个永远转圈的对话框。
-function BackendInitDialog({ open, failed = false, lastError = null, onRetry }: Props) {
+function BackendInitDialog({ open, failed = false, lastError = null, onRetry, onShowCache }: Props) {
   const { isTauri, restart, copyLogs, logs } = useBackendEvents()
   const [restarting, setRestarting] = useState(false)
   const [copyResult, setCopyResult] = useState<'idle' | 'ok' | 'fail'>('idle')
@@ -104,6 +105,7 @@ function BackendInitDialog({ open, failed = false, lastError = null, onRetry }: 
                 )}
                 {isTauri ? (restarting ? '重启中…' : '重启后端') : '重试'}
               </Button>
+              {onShowCache && <Button size="sm" variant="outline" onClick={onShowCache}>查看最近缓存</Button>}
               {isTauri && (
                 <Button size="sm" variant="outline" onClick={handleCopy} className="gap-1.5">
                   <Clipboard className="w-4 h-4" />
@@ -146,6 +148,7 @@ function BackendInitDialog({ open, failed = false, lastError = null, onRetry }: 
         <p className="text-muted-foreground mt-2">
           请稍候，系统正在启动后端服务。首次启动可能需要 10-30 秒解压依赖。
         </p>
+        {onShowCache && <Button variant="outline" onClick={onShowCache}>查看最近缓存</Button>}
       </DialogContent>
     </Dialog>
   )

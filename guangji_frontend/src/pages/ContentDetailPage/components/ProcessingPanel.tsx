@@ -4,7 +4,7 @@ import { AlertCircle, Check, ChevronDown, Clock3, Loader2, RotateCcw } from 'luc
 import toast from 'react-hot-toast'
 import { listJobs, retryJob } from '@/services/library'
 import type { ContentItemDetail } from '@/types/library'
-import { PROCESSING_STAGES, processingError } from '@/lib/processing'
+import { processingStage, processingError, processingPercent } from '@/lib/processing'
 
 const KINDS = [
   { kind: 'archive', title: '保存本地副本', field: 'archive_status' },
@@ -129,10 +129,7 @@ export default function ProcessingPanel({ item }: { item: ContentItemDetail }) {
               entry.status === 'queued' &&
               item.kind === 'video' &&
               item.transcript_status !== 'ready'
-            const percent =
-              progress?.stage === job?.stage && typeof progress?.percent === 'number'
-                ? Math.max(0, Math.min(100, progress.percent))
-                : undefined
+            const percent = processingPercent(job)
             return (
               <li key={entry.kind} className="border-line bg-paper min-w-0 rounded-lg border p-3.5">
                 <div className="text-ink flex items-center gap-2 text-[13px] font-medium">
@@ -164,13 +161,14 @@ export default function ProcessingPanel({ item }: { item: ContentItemDetail }) {
                   {entry.status === 'ready'
                     ? '已完成并保存'
                     : job
-                      ? (PROCESSING_STAGES[
+                      ? (processingStage(
                           waitingForTranscript
                             ? 'waiting_dependencies'
                             : isFailed
                               ? (progress?.stage ?? job.stage)
-                              : job.stage
-                        ] ?? '正在处理')
+                              : job.stage,
+                          progress
+                        ) ?? '正在处理')
                       : entry.status === 'queued'
                         ? '等待开始'
                         : '正在同步处理状态'}

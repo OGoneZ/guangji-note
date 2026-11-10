@@ -120,7 +120,7 @@ def transcribe(item: LibraryItem, platform: str, url: str, *, num_speakers: int 
             video = archived_video(item.id)
             report("extracting_audio" if video else "downloading", message="没有可用字幕，正在准备转写音轨")
             audio = (extract_audio(video, scratch / "audio.wav") if video else
-                     archive_service.download_audio(platform, url, scratch))
+                     archive_service.download_audio(platform, url, scratch, item_id=item.id))
             transcriber = get_transcriber(
                 transcriber_type=config.get("transcriber_type"),
                 model_size=config.get("whisper_model_size"),

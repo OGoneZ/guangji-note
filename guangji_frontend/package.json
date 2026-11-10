@@ -8,7 +8,9 @@
     "build": "vite build",
     "lint": "eslint .",
     "test:progress": "node --experimental-strip-types --test tests/progress.test.ts",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "typecheck": "tsc -b",
+    "test": "node --experimental-strip-types --test tests/*.test.ts"
   },
   "dependencies": {
     "@ant-design/x": "^2.4.0",
@@ -88,5 +90,6 @@
     "typescript": "~5.7.2",
     "typescript-eslint": "^8.24.1",
     "vite": "^6.2.0"
-  }
+  },
+  "packageManager": "pnpm@9.15.0"
 }

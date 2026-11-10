@@ -1,54 +1,29 @@
-# React + TypeScript + Vite
+# 广记 Web 与桌面界面
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+广记是个人内容收藏库：收集视频与文章，保存本地副本，留下自己的理解。此目录使用 React、TypeScript 和 Vite 构建 Web 界面，并通过 Tauri 打包桌面应用。
 
-Currently, two official plugins are available:
+## 本地开发
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+开发与测试使用 Node.js 22+、pnpm 9。先按仓库根目录说明启动后端，再运行：
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default tseslint.config({
-  extends: [
-    // Remove ...tseslint.configs.recommended and replace with this
-    ...tseslint.configs.recommendedTypeChecked,
-    // Alternatively, use this for stricter rules
-    ...tseslint.configs.strictTypeChecked,
-    // Optionally, add this for stylistic rules
-    ...tseslint.configs.stylisticTypeChecked,
-  ],
-  languageOptions: {
-    // other options...
-    parserOptions: {
-      project: ['./tsconfig.node.json', './tsconfig.app.json'],
-      tsconfigRootDir: import.meta.dirname,
-    },
-  },
-})
+```sh
+pnpm install
+pnpm dev
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+默认开发地址为 `http://localhost:3015`，API 由 Vite 代理到本地后端。配置项见根目录 `.env.example`。
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## 检查与构建
 
-export default tseslint.config({
-  plugins: {
-    // Add the react-x and react-dom plugins
-    'react-x': reactX,
-    'react-dom': reactDom,
-  },
-  rules: {
-    // other rules...
-    // Enable its recommended typescript rules
-    ...reactX.configs['recommended-typescript'].rules,
-    ...reactDom.configs.recommended.rules,
-  },
-})
+```sh
+pnpm typecheck
+pnpm test
+pnpm lint
+pnpm build
 ```
+
+隔离交互回归见 [收藏库验收脚本](../scripts/library-e2e/README.md)。桌面构建流程见根目录 [发布说明](../RELEASING.md)。
+
+## 品牌资源
+
+图标从 [品牌母版](../branding/README.md) 统一生成。页面内使用 `BrandLogo` 组件；浏览器、桌面与扩展使用同源资源。不要直接修改派生图标。

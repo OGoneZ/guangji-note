@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { chromium } = require('./browser.cjs');
 const base = process.env.FRONTEND_URL || 'http://127.0.0.1:3015';
 const id = 'processing-fixture';
 const now = new Date().toISOString();

@@ -1,39 +1,61 @@
-# Git 和 IDE
+# Source control and local editor state
 .git
 .github
-.idea/
-.vscode/
+.idea
+.vscode
 .DS_Store
+.local
 
-# Tauri 构建产物（非常大）
-guangji_frontend/src-tauri/target
-guangji_frontend/src-tauri/bin
-
-# 运行时数据
+# Never copy developer credentials or user data into an image
+.env
+.env.*
+!.env.example
+!guangji_frontend/.env.tauri
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.db
+**/*.db-*
+**/*.sqlite*
+archive
+work
+config
+logs
+note_results
 backend/data
 backend/static
+backend/config
 backend/models
 backend/logs
 backend/uploads
-backend/*.db
 backend/note_results
-backend/bin/
+backend/vector_db
 
-# 依赖和构建缓存
-node_modules/
-__pycache__/
-*.py[cod]
-dist/
-build/
-*.tar
-*.egg-info/
+# Dependencies are installed from committed lockfiles in the image
+**/node_modules
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/.vite
+**/.cache
+**/*.tsbuildinfo
+**/.eslintcache
 
-# uv 虚拟环境：容器内由 `uv sync` 生成，不从修改机复制
-.venv/
-backend/.venv/
-
-# 环境文件
-.env
-.env.local
-.env.*.local
-!.env.example
+# Build output and local test artifacts
+**/dist
+**/dist-ssr
+**/build
+**/target
+backend/bin
+guangji_frontend/src-tauri/bin
+**/coverage
+**/test-results
+**/playwright-report
+**/blob-report
+**/*.log
+**/*.tar
+**/*.egg-info

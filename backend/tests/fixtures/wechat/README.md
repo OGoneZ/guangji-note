@@ -1,34 +1,28 @@
-# WeChat fixtures
+# 微信公众号合成测试样本
 
-Real WeChat pages are 2–3 MB: the article body is a few KB, the rest is inline
-CSS and JS for the WeChat web shell. Committing whole pages would make every
-clone pay for them, so each fixture here is a **reduced page** produced by
-`scripts/wechat_make_fixture.py`.
+这些 HTML 为项目自行编写的最小合成样本。它们保留提取器依赖的 DOM、元信息及内联数据结构，不包含真实文章全文、公众号标识、访问凭证、第三方脚本或可访问的图片地址。
 
-The reducer only keeps what the extractor reads — meta tags, `#js_content`,
-`#activity-name` / `#js_name`, and the inline constants (`create_time`,
-`d.ct_str`, `d.nick_name`, `item_show_type`, `picture_page_info_list`) — and it
-**refuses to write a fixture whose extraction differs from the original's**, so
-these files are not hand-written approximations.
+| 文件 | 验证范围 |
+| --- | --- |
+| `article_semantic.html` | 嵌套语义标题、标题层级归一、`.code-snippet__fix` 代码、CSS 行号剔除、图片和说明 |
+| `article_no_heading.html` | 超过 500 字的普通段落，无标题信号，结果为 `heading_source=none` |
+| `short_text.html` | 没有 `#js_content`，正文来自标题，日期和号名来自 `d.ct_str` / `d.nick_name` |
+| `short_image.html` | 空 `#js_content`，正文来自 description，13 张合成图片中 4 张显式标记为二维码 |
+| `page_deleted.html` | HTTP 200 页面中的删除提示 |
+| `page_violation.html` | HTTP 200 页面中的违规提示 |
+| `page_empty.html` | 没有正文容器的空页面 |
+| `page_expired.html` | 链接过期提示 |
+| `page_risk_control.html` | 访问验证和风控提示 |
 
-| file | source | what it pins down |
-| --- | --- | --- |
-| `article_semantic.html` | 升斗安全 | real `<h*>` headings, `.code-snippet__fix` blocks, images |
-| `article_no_heading.html` | 绿盟科技 | no heading signal at all → `heading_source=none` |
-| `short_text.html` | 轩辕的编程宇宙（文本分享） | 13-character body, no `#js_content` |
-| `short_image.html` | 36氪（图片分享） | body in `meta description`, 13 `cdn_url` of which 4 are `is_qr_code` |
-| `page_deleted.html` | 真实删除页 | HTTP 200 + "该内容已被发布者删除" |
-| `page_violation.html` | 真实违规页 | HTTP 200 + 违规提示 |
-| `page_empty.html` | 真实失效页 | HTTP 200, no body container at all |
+图片统一指向 `example.invalid`；测试会替换下载边界，不访问网络。作者、公众号、发布时间和文章链接均为占位数据。测试同时约束样本体积和外链域名，避免重新提交整页抓取数据。
 
-Regenerate (the full corpus is a local, third-party sample set that stays out of
-the repository):
+隐藏重复层、推广段落、表格、嵌入媒体和付费预览等边界仍在 `tests/test_wechat_article.py` 中独立覆盖。修改样本时应保留所验证的结构，不应仅为使测试通过而删除边界。
+
+运行：
 
 ```bash
-python scripts/wechat_make_fixture.py /path/to/sample.html backend/tests/fixtures/wechat/name.html
-python scripts/wechat_fidelity.py /path/to/samples       # whole-corpus fidelity report
+cd backend
+uv run pytest tests/test_wechat_article.py
 ```
 
-The synthetic cases (hidden duplicate copies, promo tail, tables and embedded
-players) live inline in `tests/test_wechat_article.py`: they encode rules the
-corpus taught us, not pages.
+真实网页的离线保真研究应保存在仓库外。`scripts/wechat_make_fixture.py` 是保真裁剪工具，不是隐私清理工具，其输出不能直接替换本目录的公开样本。

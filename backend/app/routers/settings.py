@@ -51,6 +51,7 @@ class CookieRequest(BaseModel):
 
 
 class ProviderUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
     base_url: str | None = None
     api_key: str | None = None
     enabled: bool | None = None
@@ -70,23 +71,24 @@ class TranscribeDownloadRequest(BaseModel):
     transcriber_type: str = Field(default="fast-whisper", max_length=40)
 
 
-def _provider_models(db: Session, provider_id: str) -> list[str]:
-    """Model names for a provider.
-
-    ``models.provider_id`` is an integer in the legacy schema while provider ids
-    are strings, so fall back to the whole table rather than reporting "none".
-    """
+def _provider_model_details(db: Session, provider_id: str) -> list[dict]:
+    """Preserve real model IDs and never borrow another provider's models."""
     rows = db.query(Model).order_by(Model.id).all()
-    names = [row.model_name for row in rows if str(row.provider_id) == str(provider_id)]
-    if not names and rows:
-        names = [row.model_name for row in rows]
-    return names
+    return [
+        {"id": row.id, "model_name": row.model_name, "provider_id": str(row.provider_id)}
+        for row in rows if str(row.provider_id) == str(provider_id)
+    ]
+
+
+def _provider_models(db: Session, provider_id: str) -> list[str]:
+    return [row["model_name"] for row in _provider_model_details(db, provider_id)]
 
 
 @router.get("/settings/ai")
 def get_ai_settings(db: Session = Depends(get_db)):
     providers = []
     for row in db.query(Provider).order_by(Provider.name).all():
+        model_details = _provider_model_details(db, row.id)
         providers.append({
             "id": row.id,
             "name": row.name,
@@ -96,7 +98,8 @@ def get_ai_settings(db: Session = Depends(get_db)):
             "base_url": row.base_url,
             # Never echo the key: the UI only needs to know whether it is set.
             "configured": bool((row.api_key or "").strip()),
-            "models": _provider_models(db, row.id),
+            "models": [model["model_name"] for model in model_details],
+            "model_details": model_details,
         })
 
     preferences = lib.read_preferences(db)
@@ -113,7 +116,7 @@ def get_ai_settings(db: Session = Depends(get_db)):
             "whisper_model_sizes": _whisper_sizes(),
             "mlx_whisper_available": platform.system() == "Darwin",
         },
-        "ready": any(p["configured"] and p["models"] for p in providers),
+        "ready": any(p["enabled"] and p["configured"] and p["models"] for p in providers),
     })
 
 
@@ -218,13 +221,17 @@ def update_provider_settings(provider_id: str, body: ProviderUpdateRequest, db: 
     provider = db.query(Provider).filter(Provider.id == provider_id).first()
     if provider is None:
         return JSONResponse(status_code=404, content={"code": "provider_not_found", "msg": "提供商不存在", "data": None})
+    if body.name is not None:
+        if not body.name.strip():
+            return JSONResponse(status_code=400, content={"code": "provider_name_empty", "msg": "提供商名称不能为空", "data": None})
+        provider.name = body.name.strip()
     if body.base_url is not None:
         if not body.base_url.startswith(("http://", "https://")):
             return JSONResponse(status_code=400, content={"code": "invalid_base_url", "msg": "Base URL 需要是 http(s) 地址", "data": None})
         provider.base_url = body.base_url.strip()
     # An empty api_key means "leave unchanged": the value is never echoed back,
     # so the client cannot round-trip it.
-    if body.api_key:
+    if body.api_key and body.api_key.strip():
         provider.api_key = body.api_key.strip()
     if body.enabled is not None:
         provider.enabled = 1 if body.enabled else 0
@@ -398,7 +405,18 @@ def delete_model(model_id: int, db: Session = Depends(get_db)):
     if row is None:
         return JSONResponse(status_code=404, content={"code": "model_not_found", "msg": "模型不存在", "data": None})
     provider_id = row.provider_id
+    name = row.model_name
     db.delete(row)
+    db.flush()
+    preferences = lib.read_preferences(db)
+    if preferences.get("note_model_name") == name:
+        default_provider = preferences.get("note_provider_id", "")
+        # Explicit defaults are scoped to the provider. Automatic provider
+        # selection remains valid if another provider still owns this name.
+        if str(default_provider) == str(provider_id) or (
+            not default_provider and db.query(Model).filter(Model.model_name == name).first() is None
+        ):
+            lib.write_preferences(db, {"note_model_name": ""})
     db.commit()
     return R.success(data={"provider_id": str(provider_id), "models": _provider_models(db, str(provider_id))})
 

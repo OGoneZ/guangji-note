@@ -2,6 +2,8 @@
 
 流程复用 广记 的 `BilibiliDownloader` 与 `UniversalGPT`，优先获取平台字幕；没有可用字幕时，通过 `RemoteASRTranscriber` 调用自部署的 HTTP ASR。网页和 CLI 使用相同的字幕优先策略。
 
+本文前半部分配置独立验证 CLI；Web 收藏库的提供商、任务与存储配置见 [开发说明](../CLAUDE.md)。CLI 的验证输出不等同于收藏库数据库中的内容。
+
 ## 安装与配置
 
 在仓库根目录运行（需要系统已安装 FFmpeg）：
@@ -23,7 +25,7 @@ REMOTE_ASR_LANGUAGE=
 REMOTE_ASR_TRUST_ENV=false
 SUMMARY_BASE_URL=https://api.example.com/v1
 SUMMARY_API_KEY=<在本地填写>
-SUMMARY_MODEL=deepseek-v4-flash
+SUMMARY_MODEL=<服务商提供的模型名称>
 SUMMARY_TRUST_ENV=false
 ```
 
@@ -41,7 +43,7 @@ SUMMARY_TRUST_ENV=false
 采用平台字幕时，不需要下载音轨或调用 ASR；完整视频归档仍独立执行。
 
 脚本使用自己的轻量依赖文件，不会安装或运行本地 Whisper。
-网页应用仍需按上游说明安装完整依赖；设置页可以选择“自部署 ASR（远程）”。
+网页应用仍需按 [项目 README](../README.md) 安装完整依赖；设置页可以选择“自部署 ASR（远程）”。
 网页应用的总结模型仍通过原有供应商设置配置，CLI 的 `SUMMARY_*` 不自动写入其数据库。
 
 ## 时间戳
@@ -89,13 +91,13 @@ SRT 字幕、总结笔记和离线播放页 `index.html`。双击播放页即可
 归档完成后可核对 `manifest.json` 中的分辨率、时长与各文件 SHA-256，
 确认拿到的是完整音画的成片而非试看片段。
 
-自动归档目前只接在命令行链路（`verify_bilibili.py`）中，网页任务与 Tauri 桌面端
-尚未接入该步骤。网页与 CLI 复用同一批底层适配器（下载器、`NoteGenerator`、转写器），
-但属于不同入口，CLI 的归档能力不代表网页任务也会归档。
+上述 `VIDEO_ARCHIVE_*` 配置和离线播放页属于独立命令行链路（`verify_bilibili.py`）。
+当前 Web 与 Tauri 收藏库已有独立的归档任务，使用 `LIBRARY_ARCHIVE_DIR` 等收藏库配置；
+两种入口的存储布局和结果文件不同，不能直接混用。
 
 ## 长音频、进度与断点恢复
 
-收藏库的远程 ASR 默认把长音频切成 **60 秒**、单声道 16kHz/64kbps MP3 分段；整条音频不再以大 WAV 一次上传。可通过 `REMOTE_ASR_CHUNK_SECONDS`（默认 60）和 `REMOTE_ASR_MAX_UPLOAD_BYTES`（默认 8 MiB）调整。服务端可能同时限制单次大小和时长；当前部署 `/v1/audio/transcriptions/temp` 的时长上限为 600 秒。
+收藏库的远程 ASR 默认把长音频切成 **60 秒**、单声道 16kHz/64kbps MP3 分段；整条音频不再以大 WAV 一次上传。可通过 `REMOTE_ASR_CHUNK_SECONDS`（默认 60）和 `REMOTE_ASR_MAX_UPLOAD_BYTES`（默认 8 MiB）调整。服务端可能同时限制单次大小和时长；某次验证服务的 `/v1/audio/transcriptions/temp` 上限为 600 秒，实际限值以所接入服务为准。
 
 分段结果会合并为完整逐字稿，时间戳加回各段在原视频中的偏移。只有服务实际提供可靠对齐结果时才启用精确跳转。明确的 HTTP 413 会缩小分段。临时转写接口遇到连接中断或 HTTP 502/503 时，最多重试当前分段三次，间隔为 3、8、15 秒。读取响应超时仍直接报错。
 

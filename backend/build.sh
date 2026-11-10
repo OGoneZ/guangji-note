@@ -1,58 +1,43 @@
 #!/usr/bin/env bash
-set -e
-# uncomment this for debugging
-# set -x
+set -euo pipefail
 
-# 切到项目根（假设脚本放在 script/ 目录）
-cd "$(dirname "$0")/.."
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
 
-echo "当前工作目录：$(pwd)"
+TARGET_TRIPLE="$(rustc -Vv | awk '$1 == "host:" { print $2; exit }')"
+if [[ -z "$TARGET_TRIPLE" || "$TARGET_TRIPLE" == *[!a-zA-Z0-9_.-]* ]]; then
+  echo "无法确定 Rust target triple。" >&2
+  exit 1
+fi
 
-# 清理旧的构建
-echo "清理旧的构建..."
-rm -rf backend/dist backend/build ./guangji_frontend/src-tauri/bin/*
-echo "清理完成。"
+# Only the public template enters the bundle. Never overwrite or read either
+# the root .env or backend/.env, which may contain a developer's credentials.
+BUILD_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/guangji-backend-build.XXXXXX")"
+trap 'rm -rf "$BUILD_STAGE"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+cp "$REPO_ROOT/.env.example" "$BUILD_STAGE/.env"
 
-TARGET_TRIPLE=$(rustc -Vv | grep host | cut -f2 -d' ')
-echo "Detected target triple: $TARGET_TRIPLE"
-
-# --- 核心修改部分开始 ---
-
-# 步骤 1: 为了避免 PyInstaller 的解析歧义，我们先手动复制文件
-echo "为打包准备 .env 文件..."
-cp .env.example backend/.env
-
-# 步骤 2: PyInstaller 打包，直接添加已存在的 .env 文件
-echo "开始 PyInstaller 打包..."
+echo "开始构建 GuangjiBackend ($TARGET_TRIPLE)..."
 pyinstaller \
   -y \
   --name GuangjiBackend \
-  --paths backend \
-  --distpath ./guangji_frontend/src-tauri/bin \
-  --workpath backend/build \
-  --specpath backend \
+  --paths "$REPO_ROOT/backend" \
+  --distpath "$REPO_ROOT/guangji_frontend/src-tauri/bin" \
+  --workpath "$BUILD_STAGE/work" \
+  --specpath "$BUILD_STAGE" \
   --hidden-import uvicorn \
   --hidden-import fastapi \
   --hidden-import starlette \
-  --add-data "app/db/builtin_providers.json:." \
-  --add-data ".env:." \
-  "$(pwd)/backend/main.py"
+  --add-data "$REPO_ROOT/backend/app/db/builtin_providers.json:." \
+  --add-data "$REPO_ROOT/backend/app/db/builtin_providers.json:app/db" \
+  --add-data "$BUILD_STAGE/.env:." \
+  "$REPO_ROOT/backend/main.py"
 
-# 步骤 3: 清理在项目根目录创建的临时 .env 文件
-echo "清理临时的 .env 文件..."
-rm backend/.env
-
-# --- 核心修改部分结束 ---
-
-
-# 重命名主执行文件以包含目标平台信息
+# The root copy supports provider_dao; app/db supports model_fallback's
+# module-relative resource lookup in a frozen application.
 mv \
- ./guangji_frontend/src-tauri/bin/GuangjiBackend/GuangjiBackend\
- ./guangji_frontend/src-tauri/bin/GuangjiBackend/GuangjiBackend-$TARGET_TRIPLE
+  "$REPO_ROOT/guangji_frontend/src-tauri/bin/GuangjiBackend/GuangjiBackend" \
+  "$REPO_ROOT/guangji_frontend/src-tauri/bin/GuangjiBackend/GuangjiBackend-$TARGET_TRIPLE"
 
-echo "PyInstaller 打包完成。"
-echo "打包后的目录内容："
-ls -l ./guangji_frontend/src-tauri/bin/GuangjiBackend
-
-echo "请检查 src-tauri/bin/GuangjiBackend 目录，确认其中包含了名为 .env 的【文件】。"
-
+echo "PyInstaller 打包完成，临时配置与构建文件将在退出时清理。"

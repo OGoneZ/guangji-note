@@ -16,6 +16,9 @@ interface ArticleReaderProps {
 
 interface ReadingAnchor {
   block?: string
+  section?: string
+  label?: string
+  percent?: number
   offset?: number
 }
 
@@ -201,8 +204,17 @@ export default function ArticleReader({ item, article, readingSize, focus }: Art
     if (!current) return
     const rect = current.getBoundingClientRect()
     const offset = Math.min(1, Math.max(0, (marker - rect.top) / Math.max(1, rect.height)))
-    persist({ block: current.dataset.block, offset: Number(offset.toFixed(3)) })
-  }, [persist, getScroller])
+    const blockIndex = article.blocks.findIndex(block => block.id === current.dataset.block)
+    if (blockIndex < 0) return
+    const section = article.blocks.slice(0, blockIndex + 1).reverse().find(block => block.type === 'heading')
+    persist({
+      block: current.dataset.block,
+      offset: Number(offset.toFixed(3)),
+      section: section?.text.slice(0, 160),
+      label: `第 ${blockIndex + 1} 段`,
+      percent: Math.round((blockIndex + offset) / article.blocks.length * 100),
+    })
+  }, [article.blocks, persist, getScroller])
 
   // Restore once per snapshot: anchor first, ratio fallback for older data.
   useEffect(() => {

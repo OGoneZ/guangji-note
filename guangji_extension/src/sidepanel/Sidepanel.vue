@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { getTaskStatus, resolveImageUrl } from '~/logic/api'
-import { tasks, tasksReady, settingsReady, upsertTask } from '~/logic/storage'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import BrandLogo from '~/components/BrandLogo.vue'
+import { collectionDetailUrl, getTaskStatus, resolveImageUrl } from '~/logic/api'
+import { settingsReady, tasks, tasksReady, upsertTask } from '~/logic/storage'
 import type { TaskRecord } from '~/logic/types'
 import { getTaskDisplayTitle } from '~/logic/task-display'
 
@@ -16,7 +17,7 @@ const showHistory = ref(false)
 const mindMapRef = ref<{ toPngBlob: () => Promise<Blob> } | null>(null)
 
 const isDone = computed(() => activeTask.value?.status === 'SUCCESS')
-const libraryUrl = computed(() => `${settings.value.backendUrl.replace(/\/$/, '')}/`)
+const detailUrl = computed(() => activeTask.value ? collectionDetailUrl(activeTask.value.taskId) : undefined)
 const isFailed = computed(() => activeTask.value?.status === 'FAILED')
 const isRunning = computed(() => !!activeTask.value && !isDone.value && !isFailed.value)
 
@@ -32,11 +33,14 @@ const STAGE_LABELS: Record<string, string> = {
   FAILED: '失败',
 }
 
+let closed = false
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 
 async function poll(taskId: string) {
   try {
     const res = await getTaskStatus(taskId)
+    if (closed || activeTaskId.value !== taskId)
+      return
     const cur = tasks.value?.find(t => t.taskId === taskId)
     if (cur) {
       upsertTask({
@@ -52,6 +56,8 @@ async function poll(taskId: string) {
       pollTimer = setTimeout(() => poll(taskId), 3000)
   }
   catch (e) {
+    if (closed || activeTaskId.value !== taskId)
+      return
     errorMsg.value = (e as Error).message
     pollTimer = setTimeout(() => poll(taskId), 5000)
   }
@@ -65,7 +71,7 @@ function selectTask(id: string) {
   activeTaskId.value = id
   showHistory.value = false
   const t = tasks.value?.find(x => x.taskId === id)
-  if (t && t.status !== 'SUCCESS' && t.status !== 'FAILED')
+  if (t && !t.result?.markdown)
     poll(id)
 }
 
@@ -112,7 +118,9 @@ async function copyMindMapImage() {
       new ClipboardItem({ [blob.type]: blob }),
     ])
     successMsg.value = '思维导图图片已复制'
-    setTimeout(() => { successMsg.value = '' }, 2000)
+    setTimeout(() => {
+      successMsg.value = ''
+    }, 2000)
   }
   catch (e) {
     errorMsg.value = (e as Error).message || '复制思维导图图片失败'
@@ -148,22 +156,37 @@ onMounted(async () => {
   const latest = tasks.value?.[0]
   if (latest) {
     activeTaskId.value = latest.taskId
-    if (latest.status !== 'SUCCESS' && latest.status !== 'FAILED')
+    if (!latest.result?.markdown)
       poll(latest.taskId)
   }
 })
 
+watch(() => tasks.value?.[0]?.taskId, (id) => {
+  if (id && !showHistory.value && activeTaskId.value !== id)
+    selectTask(id)
+})
+
+watch(() => tasks.value?.[0]?.status, (status, previous) => {
+  if (status === 'PENDING' && (previous === 'SUCCESS' || previous === 'FAILED')
+    && tasks.value?.[0]?.taskId === activeTaskId.value) {
+    if (pollTimer)
+      clearTimeout(pollTimer)
+    void poll(activeTaskId.value)
+  }
+})
+
 onUnmounted(() => {
+  closed = true
   if (pollTimer)
     clearTimeout(pollTimer)
 })
 </script>
 
 <template>
-  <main class="w-full h-full flex flex-col bg-white text-sm text-gray-800">
+  <main class="w-full h-full flex flex-col bg-canvas text-sm text-ink">
     <!-- 顶栏：极简 -->
-    <header class="flex items-center justify-between px-3 py-2 border-b shrink-0">
-      <div class="font-semibold">广记</div>
+    <header class="flex items-center justify-between px-3 py-3 border-b border-line bg-shell shrink-0">
+      <BrandLogo :size="28" />
       <div class="flex items-center gap-1">
         <button
           v-if="(tasks?.length ?? 0) > 0"
@@ -205,7 +228,7 @@ onUnmounted(() => {
     </div>
 
     <section v-if="!activeTask" class="flex-1 flex items-center justify-center text-gray-400 text-xs px-4 text-center">
-      还没有任务。在视频页点悬浮按钮、在 popup 提交，或右键菜单选「用 广记 总结」。
+      还没有收藏记录。可在网页点广记按钮、打开扩展弹窗，或右键选择「收藏到广记」。
     </section>
 
     <section v-else class="flex-1 flex flex-col min-h-0">
@@ -219,7 +242,7 @@ onUnmounted(() => {
           @error="($event.target as HTMLImageElement).style.display = 'none'"
         >
         <a
-          class="text-sm font-medium leading-tight line-clamp-1 break-all flex-1 min-w-0 hover:text-blue-600"
+          class="text-sm font-medium leading-tight line-clamp-1 break-all flex-1 min-w-0 hover:text-brand"
           :href="activeTask.videoUrl"
           target="_blank"
           :title="activeTitle || activeTask.videoUrl"
@@ -236,7 +259,7 @@ onUnmounted(() => {
         >失败</span>
         <span
           v-else
-          class="text-xs px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 shrink-0 animate-pulse"
+          class="text-xs px-1.5 py-0.5 rounded bg-brand-soft text-brand-strong shrink-0 animate-pulse"
         >{{ STAGE_LABELS[activeTask.status] || activeTask.status }}</span>
       </div>
 
@@ -250,51 +273,65 @@ onUnmounted(() => {
       >
         <button
           class="px-2 py-1 rounded"
-          :class="viewMode === 'markdown' ? 'bg-blue-600 text-white' : 'hover:bg-gray-100 text-gray-700'"
+          :class="viewMode === 'markdown' ? 'bg-brand text-white' : 'hover:bg-gray-100 text-gray-700'"
           @click="viewMode = 'markdown'"
-        >Markdown</button>
+        >
+          Markdown
+        </button>
         <button
           class="px-2 py-1 rounded"
-          :class="viewMode === 'mindmap' ? 'bg-blue-600 text-white' : 'hover:bg-gray-100 text-gray-700'"
+          :class="viewMode === 'mindmap' ? 'bg-brand text-white' : 'hover:bg-gray-100 text-gray-700'"
           @click="viewMode = 'mindmap'"
-        >思维导图</button>
+        >
+          思维导图
+        </button>
         <div class="flex-1" />
         <button
           v-if="viewMode === 'markdown'"
           class="text-gray-500 hover:text-gray-800 px-1.5 py-1 rounded hover:bg-gray-100"
           title="复制 Markdown"
           @click="copyMarkdown"
-        >复制</button>
+        >
+          复制
+        </button>
         <button
           v-if="viewMode === 'markdown'"
           class="text-gray-500 hover:text-gray-800 px-1.5 py-1 rounded hover:bg-gray-100"
           title="下载 .md"
           @click="downloadMarkdown"
-        >下载</button>
+        >
+          下载
+        </button>
         <button
           v-if="viewMode === 'mindmap'"
           class="text-gray-500 hover:text-gray-800 px-1.5 py-1 rounded hover:bg-gray-100"
           title="复制思维导图图片"
           @click="copyMindMapImage"
-        >复制</button>
+        >
+          复制
+        </button>
         <button
           v-if="viewMode === 'mindmap'"
           class="text-gray-500 hover:text-gray-800 px-1.5 py-1 rounded hover:bg-gray-100"
           title="下载思维导图 PNG"
           @click="downloadMindMapImage"
-        >下载</button>
+        >
+          下载
+        </button>
       </div>
 
+      <a v-if="detailUrl" class="px-3 py-2 text-xs text-brand underline" :href="detailUrl" target="_blank" rel="noreferrer">
+        打开这条收藏
+      </a>
       <!-- 内容区：占满剩余空间 -->
       <div class="flex-1 overflow-auto min-h-0">
         <div v-if="isDone && !activeTask.result?.markdown" class="p-4 text-sm text-gray-700 flex flex-col gap-2">
-          <p class="font-medium">已收藏到广记</p>
+          <p class="font-medium">
+            已收藏到广记
+          </p>
           <p class="text-xs text-gray-500">
             {{ activeTask.message || '归档与笔记在收藏库里继续处理，可以随时打开查看。' }}
           </p>
-          <a class="text-xs text-blue-600 underline" :href="libraryUrl" target="_blank" rel="noreferrer">
-            打开收藏库
-          </a>
         </div>
         <MarkdownView
           v-else-if="isDone && activeTask.result?.markdown && viewMode === 'markdown'"

@@ -60,7 +60,7 @@ def test_note_only_asr_uses_audio_or_existing_video_without_rearchiving(client, 
     if already_archived:
         video = _seed_existing_archive(item_id)
         original = video.read_bytes()
-    def audio_download(platform, url, scratch):
+    def audio_download(platform, url, scratch, **kwargs):
         target = scratch / 'audio.m4a'
         target.write_bytes(b'fake audio boundary')
         return target

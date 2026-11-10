@@ -21,6 +21,7 @@ import yt_dlp
 
 from app.downloaders.base import YDL_RETRY_OPTS
 from app.downloaders.bilibili_archive import BilibiliArchiveDL
+from app.downloaders.shared_audio import SharedAudioDL
 from app.services import storage
 from app.services.processing_progress import report
 from app.services.cookie_manager import CookieConfigManager
@@ -63,6 +64,7 @@ def _ydl_options(platform: str, output_dir: Path, max_height: int | None = None)
         "outtmpl": str(output_dir / "video.%(ext)s"),
         "merge_output_format": "mp4",
         "noplaylist": True,
+        "skip_unavailable_fragments": False,
         "quiet": True,
         "noprogress": True,
     }
@@ -109,12 +111,14 @@ def _download_progress(output_dir: Path):
             (output_dir / "source.json").write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
         downloaded = event.get("downloaded_bytes") or 0
         total = event.get("total_bytes") or event.get("total_bytes_estimate")
+        message = ("正在下载音轨" if info.get("vcodec") == "none" else
+                   "正在下载视频画面" if info.get("acodec") == "none" else "正在下载音视频文件")
         report("downloading", downloaded_bytes=downloaded, total_bytes=total,
                percent=round(min(100, 100 * downloaded / total), 1) if total else None,
                speed=event.get("speed"), eta=event.get("eta"),
                format_id=info.get("format_id"), cdn=urlparse(info.get("url") or "").hostname,
                download_finished=event.get("status") == "finished",
-               message="正在下载音视频文件", metadata=metadata)
+               message=message, metadata=metadata)
     return update
 
 
@@ -123,13 +127,16 @@ def _postprocess_progress(event):
         report("merging", message="正在合并音视频")
 
 
-def download_media(platform: str, url: str, output_dir: Path, max_height: int | None = None) -> Path:
+def download_media(platform: str, url: str, output_dir: Path, max_height: int | None = None,
+                   *, item_id: str | None = None) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     try:
         options = _ydl_options(platform, output_dir, max_height)
+        if item_id:
+            options["_shared_audio_dir"] = storage.item_dir(item_id) / "audio_cache"
         options["progress_hooks"] = [_download_progress(output_dir)]
         options["postprocessor_hooks"] = [_postprocess_progress]
-        downloader = BilibiliArchiveDL if platform == "bilibili" else yt_dlp.YoutubeDL
+        downloader = BilibiliArchiveDL if platform == "bilibili" else SharedAudioDL
         with downloader(options) as ydl:
             info = ydl.extract_info(url, download=True)
             metadata = source_metadata(info)
@@ -143,15 +150,17 @@ def download_media(platform: str, url: str, output_dir: Path, max_height: int | 
     return video
 
 
-def download_audio(platform: str, url: str, output_dir: Path) -> Path:
+def download_audio(platform: str, url: str, output_dir: Path, *, item_id: str | None = None) -> Path:
     """Fetch only the audio needed for ASR, without requiring an archive."""
     ensure_archivable(platform)
     output_dir.mkdir(parents=True, exist_ok=True)
     options = _ydl_options(platform, output_dir)
+    if item_id:
+        options["_shared_audio_dir"] = storage.item_dir(item_id) / "audio_cache"
     options.update(format="bestaudio[ext=m4a]/bestaudio/best", outtmpl=str(output_dir / "audio.%(ext)s"),
                    progress_hooks=[_download_progress(output_dir)])
     try:
-        with yt_dlp.YoutubeDL(options) as ydl:
+        with SharedAudioDL(options) as ydl:
             info = ydl.extract_info(url, download=True)
             audio = Path(ydl.prepare_filename(info))
     except Exception as exc:

@@ -2,13 +2,15 @@
 import 'uno.css'
 import { computed, ref } from 'vue'
 import { sendMessage } from 'webext-bridge/content-script'
-import { detectPlatform, PLATFORM_LABELS } from '~/logic/platform'
+import BrandLogo from '~/components/BrandLogo.vue'
+import type { CollectPageResult } from '~/logic/types'
+import { PLATFORM_LABELS, detectPlatform } from '~/logic/platform'
 
 const platform = detectPlatform(window.location.href)
 const busy = ref(false)
 const toast = ref<{ kind: 'ok' | 'err', text: string } | null>(null)
 
-const label = computed(() => platform ? `收藏这个${PLATFORM_LABELS[platform]}视频到广记` : '')
+const label = computed(() => platform ? `收藏当前${PLATFORM_LABELS[platform]}页面到广记` : '')
 
 async function trigger() {
   if (!platform || busy.value)
@@ -18,20 +20,20 @@ async function trigger() {
   try {
     const res = await sendMessage('guangji-start', {
       url: window.location.href,
-      platform,
       title: document.title,
-    }, 'background')
-    const ok = res && (res as any).ok
-    toast.value = ok
-      ? { kind: 'ok', text: '已收藏到广记，可在侧边栏或 popup 查看进度' }
-      : { kind: 'err', text: (res as any)?.error || '提交失败，请打开设置检查后端与供应商' }
+    }, 'background') as CollectPageResult
+    toast.value = res.ok
+      ? { kind: 'ok', text: res.task.message }
+      : { kind: 'err', text: res.error }
   }
   catch (e) {
     toast.value = { kind: 'err', text: (e as Error).message }
   }
   finally {
     busy.value = false
-    setTimeout(() => { toast.value = null }, 4000)
+    setTimeout(() => {
+      toast.value = null
+    }, 4000)
   }
 }
 </script>
@@ -46,13 +48,14 @@ async function trigger() {
       {{ toast.text }}
     </div>
     <button
-      class="flex items-center gap-2 px-3 py-2 rounded-full shadow-lg cursor-pointer border-none text-white text-sm font-medium bg-pink-600 hover:bg-pink-700 disabled:bg-pink-300"
+      class="flex items-center gap-2 px-3 py-2 rounded-full shadow-lg cursor-pointer border-none text-white text-sm font-medium bg-brand hover:bg-brand-strong disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand"
       :disabled="busy"
       :title="label"
+      :aria-label="busy ? '正在收藏到广记' : label"
       @click="trigger"
     >
-      <span class="text-base">📝</span>
-      <span>{{ busy ? '提交中…' : '广记' }}</span>
+      <BrandLogo :size="24" icon-only />
+      <span>{{ busy ? '提交中…' : '收藏到广记' }}</span>
     </button>
   </div>
 </template>

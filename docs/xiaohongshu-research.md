@@ -1,5 +1,7 @@
 # 小红书图文和视频接入调研
 
+> 历史调研记录：外部平台结果只反映当时样本与环境，不代表当前成功率或稳定性承诺。当前实现与回归以仓库代码和测试为准。
+
 调研日期为 2026-11-04。范围是从分享文案或单篇链接收藏笔记，保存可离线使用的素材，并复用广记的 AI 分析。
 
 ## 实测
@@ -36,7 +38,7 @@
 
 ## 社区方案复测
 
-同日补测找到了可在本机运行的方案。使用 [ucmao/media-parser 固定版本](https://github.com/ucmao/media-parser/tree/f668da6d3c19847b0b415aaae96cda3fe97390bb)（MIT）的短链解析与小红书提取器，再用独立脚本把返回的媒体 URL 下载到本地。无需账号、手动提供的 Cookie 或 API Key。原型和下载文件位于 `/tmp/xhs-live.IQdc`，没有接入广记的任务队列。
+同日补测找到了可在本机运行的方案。使用 [ucmao/media-parser 固定版本](https://github.com/ucmao/media-parser/tree/f668da6d3c19847b0b415aaae96cda3fe97390bb)（MIT）的短链解析与小红书提取器，再用独立脚本把返回的媒体 URL 下载到本地。无需账号、手动提供的 Cookie 或 API Key。原型和下载文件保存在临时工作目录，没有接入广记的任务队列。
 
 对 16 个公开样本短码使用 `xhslink.cn` 和 iPhone Safari UA 探测，5 条返回可用笔记状态，其余 11 条落到安全错误页。这个计数只描述所选样本。随后用开源提取器重新从原分享短链下载下表五条笔记，其中四条使用 `.com`，一条使用 `.cn`。已验证的移动端分支是 `noteData.data.noteData`。对照请求中，部分同链接用桌面 UA，即使先访问 `/explore` 预热会话，也会落到登录页。
 
@@ -83,4 +85,4 @@
 2. 拿到匹配 ID 的笔记后，在同一个任务里选择并下载素材。图文依序保存图片，实况片段按图片配对。视频优先尝试兼容的 H.264/AAC，再尝试其他主流或备用 URL，校验实际文件后发布。多个待处理任务共享并发上限，避免因重复页面请求增加挑战。
 3. 从本地素材开始 OCR、转写和笔记生成。普通进度可呈现为“正在读取”“正在归档”“正在分析”。用户需要处理时再给一个明确操作，例如重新复制分享链接，或在浏览器打开笔记后采集。对已明确的安全页和验证码停止自动重试。
 
-原型和逐条日志位于 `/tmp/xhs-live.IQdc`。页面实验为 `experiment.py`、`experiment.log`、`extra.log`，长链对照为 `variants.log`，完整媒体结果为 `media-test.log` 和 `experiment-media/`。公开样本示例见[文旅视频 25XfDTvJI3D](https://xhslink.cn/o/25XfDTvJI3D)及[图文 62HUP6O2USG](https://xhslink.cn/o/62HUP6O2USG)。本轮仅更新调研文档，原型独立运行。
+原型和逐条日志保存在当次实验的临时目录，未随仓库发布。页面实验为 `experiment.py`、`experiment.log`、`extra.log`，长链对照为 `variants.log`，完整媒体结果为 `media-test.log` 和 `experiment-media/`。公开样本示例见[文旅视频 25XfDTvJI3D](https://xhslink.cn/o/25XfDTvJI3D)及[图文 62HUP6O2USG](https://xhslink.cn/o/62HUP6O2USG)。本轮仅更新调研文档，原型独立运行。

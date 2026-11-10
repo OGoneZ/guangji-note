@@ -1,63 +1,53 @@
 @echo off
-setlocal enabledelayedexpansion
+setlocal EnableExtensions DisableDelayedExpansion
 
-REM 切换到脚本所在目录的上级，也就是项目根目录
-cd /d %~dp0..
-echo 当前工作目录：%cd%
+pushd "%~dp0.." || exit /b 1
+set "BUILD_EXIT=1"
+set "BUILD_STAGE="
+set "STAGE_CREATED="
+set "TARGET_TRIPLE="
+for /f "tokens=2" %%A in ('rustc -Vv ^| findstr /b "host:"') do set "TARGET_TRIPLE=%%A"
+if not defined TARGET_TRIPLE goto failed
 
-REM 清理旧的构建
-echo 清理旧的构建...
-if exist backend\dist rmdir /s /q backend\dist
-if exist backend\build rmdir /s /q backend\build
-if exist guangji_frontend\src-tauri\bin rmdir /s /q guangji_frontend\src-tauri\bin
-echo 清理完成。
+REM Stage only the public template. Never read, overwrite or delete either
+REM the root .env or backend\.env, which may contain real credentials.
+:choose_stage
+set "BUILD_STAGE=%TEMP%\guangji-backend-build-%RANDOM%-%RANDOM%"
+if exist "%BUILD_STAGE%" goto choose_stage
+mkdir "%BUILD_STAGE%" || goto failed
+set "STAGE_CREATED=1"
+copy /Y ".env.example" "%BUILD_STAGE%\.env" >nul || goto failed
 
-REM 重新创建 Tauri 需要的目录结构
-mkdir guangji_frontend\src-tauri\bin
-
-REM 获取 Rust 的 target triple（适配 Tauri 对应平台）
-for /f "tokens=2 delims=:" %%A in ('rustc -Vv ^| findstr "host"') do (
-    set "TARGET_TRIPLE=%%A"
-)
-set "TARGET_TRIPLE=%TARGET_TRIPLE: =%"
-echo Detected target triple: %TARGET_TRIPLE%
-
-
-REM --- 核心修改部分开始 ---
-
-REM 步骤 1: 为了避免 PyInstaller 的解析歧义，我们先手动复制文件
-echo 为打包准备 .env 文件...
-copy .env.example backend\.env
-
-REM 步骤 2: 执行 PyInstaller 打包，直接添加已存在的 .env 文件
-echo 开始 PyInstaller 打包...
-pyinstaller ^
+echo Building GuangjiBackend (%TARGET_TRIPLE%)...
+call pyinstaller ^
   -y ^
   --name GuangjiBackend ^
-  --paths backend ^
-  --distpath guangji_frontend\src-tauri\bin ^
-  --workpath backend\build ^
-  --specpath backend ^
+  --paths "%CD%\backend" ^
+  --distpath "%CD%\guangji_frontend\src-tauri\bin" ^
+  --workpath "%BUILD_STAGE%\work" ^
+  --specpath "%BUILD_STAGE%" ^
   --hidden-import uvicorn ^
   --hidden-import fastapi ^
   --hidden-import starlette ^
-  --add-data "app\db\builtin_providers.json;." ^
-  --add-data ".env;." ^
-  backend\main.py
+  --add-data "%CD%\backend\app\db\builtin_providers.json;." ^
+  --add-data "%CD%\backend\app\db\builtin_providers.json;app\db" ^
+  --add-data "%BUILD_STAGE%\.env;." ^
+  "%CD%\backend\main.py"
+set "BUILD_EXIT=%ERRORLEVEL%"
+if not "%BUILD_EXIT%"=="0" goto cleanup
 
-REM 步骤 3: 清理在项目根目录创建的临时 .env 文件
-echo 清理临时的 .env 文件...
-del backend\.env
+REM Both resource destinations support the current frozen lookup paths.
+move /Y "guangji_frontend\src-tauri\bin\GuangjiBackend\GuangjiBackend.exe" "guangji_frontend\src-tauri\bin\GuangjiBackend\GuangjiBackend-%TARGET_TRIPLE%.exe" >nul
+set "BUILD_EXIT=%ERRORLEVEL%"
+if not "%BUILD_EXIT%"=="0" goto cleanup
+echo PyInstaller build completed.
+goto cleanup
 
-REM --- 核心修改部分结束 ---
+:failed
+echo Backend build preparation failed. 1>&2
+set "BUILD_EXIT=1"
 
-
-REM 重命名生成的可执行文件为符合 Tauri 要求的名称
-move /Y guangji_frontend\src-tauri\bin\GuangjiBackend\GuangjiBackend.exe guangji_frontend\src-tauri\bin\GuangjiBackend\GuangjiBackend-%TARGET_TRIPLE%.exe
-
-echo PyInstaller 打包完成：
-dir guangji_frontend\src-tauri\bin\GuangjiBackend
-
-echo 请检查 guangji_frontend\src-tauri\bin\GuangjiBackend 目录，确认其中包含了名为 .env 的【文件】。
-
-endlocal
+:cleanup
+if defined STAGE_CREATED if exist "%BUILD_STAGE%" rmdir /s /q "%BUILD_STAGE%"
+popd
+endlocal & exit /b %BUILD_EXIT%

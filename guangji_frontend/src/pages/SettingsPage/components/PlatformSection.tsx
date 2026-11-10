@@ -65,7 +65,7 @@ export default function PlatformSection() {
   })
 
   return (
-    <section className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">
+    <section id="platforms" className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">
       <h2 className="text-[15px] font-semibold">平台连接</h2>
       <p className="mt-1 text-[11px] text-muted">
         需要登录态的内容（高码率、会员视频）才需要 Cookie。Cookie 只保存在后端，页面只能看到是否已配置。

@@ -1,32 +1,52 @@
-# 收藏库端到端验收脚本
+# 隔离浏览器验收
 
-需要本机已启动后端（8483）与前端 dev server（3015），并有一个真实的收藏库：
+所有保留的脚本都使用模拟 API 或临时服务，不读取或修改真实收藏库。旧的个人路径与真实数据脚本已移出源码。
 
-```bash
-# 终端 A
-cd backend && python main.py
-# 终端 B
-cd guangji_frontend && pnpm dev
-# 终端 C
-PLAYWRIGHT_MODULE=/path/to/node_modules/playwright \
-CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-node scripts/library-e2e/rework-verify.cjs
-node scripts/library-e2e/final-verify.cjs
+## 准备
+
+在仓库根目录执行，使用 Node.js 22+ 和 pnpm 9：
+
+```sh
+pnpm --dir guangji_frontend install --frozen-lockfile
+pnpm --dir guangji_extension install --frozen-lockfile
+pnpm --dir guangji_extension exec playwright install chromium
+pnpm --dir guangji_frontend dev --host 127.0.0.1 --strictPort
 ```
 
-两个脚本会临时创建收藏/进度/标签，跑完请按需清理，不要在正式收藏库上直接运行。
-脚本里的条目 ID 是作者本机的真实归档，换环境时需要替换成该环境里已归档的条目。
+浏览器脚本默认从扩展依赖中加载 Playwright，并使用其安装的 Chromium。无需填写个人机器上的依赖路径。需要覆盖时可设置 `PLAYWRIGHT_MODULE` 和 `CHROME_PATH`；前端地址可用 `FRONTEND_URL` 覆盖，默认 `http://127.0.0.1:3015`。
 
-## 视频详情页阅读回归（隔离数据）
+## 收藏与阅读回归
 
-`detail-reading.cjs` 拦截全部 API，使用内存中的视频、长笔记和逐字稿，不读写真实收藏库。只需前端 dev server：
+保持前端服务运行，在另一个终端执行：
 
-```bash
-PLAYWRIGHT_MODULE=/path/to/node_modules/playwright \
-CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+```sh
+node scripts/library-e2e/reliability.cjs
 node scripts/library-e2e/detail-reading.cjs
+node scripts/library-e2e/processing-feedback.cjs
+UX_WIDTH=390 node scripts/library-e2e/ux-workflows.cjs
+UX_WIDTH=1440 node scripts/library-e2e/ux-workflows.cjs
 ```
 
-覆盖 1440/1024/768/390px：16:9 播放器及视觉占比、长 Markdown/代码/表格/逐字稿、任务完成后的资源与结果刷新、想法草稿和保存、可靠时间戳限制、键盘切换与专注模式。
+- `reliability.cjs`：读取失败与重试、草稿刷新/跨条目恢复、保存竞态、存储不可用、配置读取失败和模型下载状态。
+- `detail-reading.cjs`：1440/1024/768/390px 视频与长文布局、完成后的资源刷新、想法保存、时间戳、键盘切换和专注模式。
+- `processing-feedback.cjs`：真实进度、前置任务、413 错误、重试与分段识别。
+- `ux-workflows.cjs`：搜索与筛选、导航焦点、批量确认/撤销、返回定位、重复收藏、队列、回收站及断线恢复。
 
-`processing-feedback.cjs` 同样使用隔离 API，覆盖真实进度数值、前置任务等待、413 错误、重试、分段识别进度和最终完成；运行方式与 `detail-reading.cjs` 相同。
+## 扩展生产构建回归
+
+```sh
+pnpm --dir guangji_extension test:e2e
+```
+
+命令先构建扩展，再使用临时 Chromium 配置和本地模拟 API，检查真实工具栏弹窗、收藏选项、重复整理、进度、详情链接、侧栏和公众号页内按钮。此流程不需要启动真实后端。
+
+## 文档截图
+
+README 使用演示数据截图。图标修改后可重新生成：
+
+```sh
+node scripts/library-e2e/brand-previews.cjs
+BRAND_SCREENSHOTS="$PWD/doc/screenshots" node scripts/library-e2e/extension-collection.cjs
+```
+
+第二条命令需要已构建扩展。图标母版与生成命令见 [品牌规范](../../branding/README.md)。

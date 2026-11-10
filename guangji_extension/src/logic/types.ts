@@ -1,5 +1,5 @@
 // 与 backend/app/routers/note.py / provider.py / model.py 对齐
-export type Platform = 'bilibili' | 'youtube' | 'douyin' | 'kuaishou' | 'local'
+export type Platform = 'bilibili' | 'youtube' | 'douyin' | 'kuaishou' | 'wechat' | 'xiaohongshu' | 'web' | 'local'
 export type Quality = 'fast' | 'medium' | 'slow'
 
 export type TaskStatus =
@@ -19,12 +19,13 @@ export interface Provider {
   logo: string
   type: string
   enabled: number
+  configured: boolean
   base_url?: string
   api_key?: string
 }
 
 export interface Model {
-  id: string
+  id: number | null
   model_name: string
   provider_id: string
 }
@@ -111,8 +112,24 @@ export const NOTE_FORMATS: Array<{ value: NoteFormat, label: string }> = [
   { value: 'link', label: '原片跳转' },
 ]
 
+export interface CollectPageInput {
+  url: string
+  title?: string
+  archive?: boolean
+  note?: boolean
+  collectionId?: string
+}
+
+export type CollectPageResult =
+  | { ok: true, task: TaskRecord, created: boolean, warnings: string[] }
+  | { ok: false, error: string }
+
 export interface Settings {
   backendUrl: string
+  libraryUrl?: string
+  archiveOnCollect?: boolean
+  noteOnCollect?: boolean
+  archiveQuality?: '' | '720p' | '1080p' | 'original'
   providerId: string
   modelName: string
   quality: Quality
@@ -148,7 +165,7 @@ export interface ProviderCreatePayload {
   logo?: string
 }
 
-export type TranscriberType = 'fast-whisper' | 'bcut' | 'kuaishou' | 'groq' | 'mlx-whisper'
+export type TranscriberType = 'fast-whisper' | 'bcut' | 'kuaishou' | 'groq' | 'mlx-whisper' | 'remote-asr'
 export type WhisperModelSize = 'tiny' | 'base' | 'small' | 'medium' | 'large-v3' | 'large-v3-turbo'
 
 export interface TranscriberOption {
@@ -168,6 +185,8 @@ export interface WhisperModelStatus {
   model_size: WhisperModelSize
   downloaded: boolean
   downloading: boolean
+  failed?: boolean
+  error?: string
 }
 
 export interface TranscriberModelsStatus {
@@ -182,4 +201,3 @@ export interface DeployStatus {
   whisper: { model_size: string, transcriber_type: string }
   ffmpeg: { available: boolean }
 }
-

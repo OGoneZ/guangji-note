@@ -24,7 +24,7 @@ const isFailed = computed(() => props.status === 'FAILED')
 <template>
   <div class="flex flex-col gap-2">
     <div class="flex items-center gap-2 text-sm">
-      <span :class="isFailed ? 'text-red-600' : 'text-blue-600'" class="font-medium">
+      <span :class="isFailed ? 'text-red-600' : 'text-brand'" class="font-medium">
         {{ STAGE_LABELS[status] }}
       </span>
       <span v-if="message" class="text-gray-500 text-xs truncate">{{ message }}</span>
@@ -34,7 +34,7 @@ const isFailed = computed(() => props.status === 'FAILED')
         v-for="(s, i) in STAGE_ORDER"
         :key="s"
         class="h-1 flex-1 rounded-full"
-        :class="i <= currentIdx ? 'bg-blue-500' : 'bg-gray-200'"
+        :class="i <= currentIdx ? 'bg-brand' : 'bg-gray-200'"
       />
     </div>
     <div v-else class="h-1 rounded-full bg-red-500" />

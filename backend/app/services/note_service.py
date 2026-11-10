@@ -299,6 +299,7 @@ def persist(db: Session, item_id: str, payload: dict) -> NoteVersion:
 
 
 def list_notes(db: Session, item_id: str) -> list[dict]:
+    default_id = db.scalar(select(LibraryItem.default_note_version_id).where(LibraryItem.id == item_id))
     rows = db.execute(
         select(NoteVersion).where(NoteVersion.item_id == item_id).order_by(NoteVersion.created_at.desc())
     ).scalars()
@@ -309,6 +310,7 @@ def list_notes(db: Session, item_id: str) -> list[dict]:
             "style": row.style,
             "created_at": row.created_at.isoformat() + "Z" if row.created_at else None,
             "preview": row.content[:160],
+            "is_default": row.id == default_id,
         }
         for row in rows
     ]

@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "private": true,
   "packageManager": "pnpm@9.7.1",
-  "description": "在浏览器里把视频链接一键变成 Markdown 笔记（Bilibili / YouTube / Douyin / Kuaishou）",
+  "description": "收藏视频与文章到广记，保存本地副本，按需生成 AI 笔记，留下自己的理解。",
   "scripts": {
     "dev": "npm run clear && cross-env NODE_ENV=development run-p dev:*",
     "dev-firefox": "npm run clear && cross-env NODE_ENV=development EXTENSION=firefox run-p dev:*",
@@ -25,8 +25,8 @@
     "start:firefox": "web-ext run --source-dir ./extension --target=firefox-desktop",
     "clear": "rimraf --glob extension/dist extension/manifest.json extension.*",
     "lint": "eslint --cache .",
-    "test": "vitest test",
-    "test:e2e": "playwright test",
+    "test": "vitest run",
+    "test:e2e": "pnpm build && node ../scripts/library-e2e/extension-collection.cjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

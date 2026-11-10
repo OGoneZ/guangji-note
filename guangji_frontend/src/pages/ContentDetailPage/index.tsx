@@ -1,3 +1,4 @@
+import ReadError from '@/components/library/ReadError'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -12,9 +13,9 @@ import {
   X,
 } from 'lucide-react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import toast from 'react-hot-toast'
-import CoverArt from '@/pages/LibraryPage/components/CoverArt'
+import { usePersonalNoteDraft } from '@/hooks/usePersonalNoteDraft'
 import VideoWorkspace, { type LibraryAsset } from './components/VideoWorkspace'
 import ArticleReader from './components/ArticleReader'
 import InsightPanel from './components/InsightPanel'
@@ -75,10 +76,14 @@ const SOURCE_STATUS_HINT: Record<string, string> = {
 export default function ContentDetailPage() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
+  const location = useLocation()
+  const origin = (location.state as { from?: string } | null)?.from
+  const back = typeof origin === 'string' && /^\/(?:queue)?(?:\?|$)/.test(origin) ? origin : '/'
+  const backUrl = new URL(back, window.location.origin)
+  backUrl.searchParams.set('focus', id)
+  const returnPath = backUrl.pathname + backUrl.search
   const queryClient = useQueryClient()
   const [tagDraft, setTagDraft] = useState('')
-  const [note, setNote] = useState('')
-  const [noteLoadedFor, setNoteLoadedFor] = useState('')
   const [focus, setFocus] = useState(false)
   const [thoughtsOpen, setThoughtsOpen] = useState(false)
   const [confirmTrashOpen, setConfirmTrashOpen] = useState(false)
@@ -171,12 +176,9 @@ export default function ContentDetailPage() {
     retry: false,
   })
 
-  useEffect(() => {
-    if (itemQuery.data && noteLoadedFor !== itemQuery.data.id) {
-      setNote(itemQuery.data.personal_note.content)
-      setNoteLoadedFor(itemQuery.data.id)
-    }
-  }, [itemQuery.data, noteLoadedFor])
+  const draft = usePersonalNoteDraft(id, itemQuery.data?.personal_note.content)
+  const note = draft.content
+  const setNote = draft.edit
 
   const patch = useMutation({
     mutationFn: (payload: Parameters<typeof updateItem>[1]) => updateItem(id, payload),
@@ -186,19 +188,29 @@ export default function ContentDetailPage() {
   })
 
   const saveNote = useMutation({
-    mutationFn: () => savePersonalNote(id, note),
-    onSuccess: () => {
+    mutationFn: ({ itemId, content }: { itemId: string; content: string }) => savePersonalNote(itemId, content),
+    onSuccess: (_data, submitted) => {
+      draft.saved(submitted.itemId, submitted.content)
       queryClient.invalidateQueries({ queryKey: ['library'] })
       toast.success('想法已保存')
     },
+    onError: () => toast.error('保存失败，草稿仍保留，请重试'),
   })
+
+  const draftStatus = saveNote.isPending
+    ? '正在保存…'
+    : saveNote.isError
+      ? draft.persisted ? '保存失败，草稿已保存在此设备，请重试' : '保存失败，草稿仅保留在当前页面，请重试'
+      : draft.dirty
+        ? draft.persisted ? '草稿已保存在此设备，尚未保存到收藏库' : '设备存储不可用，请先保存，避免刷新后丢失'
+        : '已保存到收藏库'
 
   const remove = useMutation({
     mutationFn: () => trashItem(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['library'] })
       toast.success('已移入回收站')
-      navigate('/')
+      navigate(returnPath)
     },
   })
 
@@ -220,7 +232,7 @@ export default function ContentDetailPage() {
     return () => document.removeEventListener('keydown', onKeyDown)
   }, [focus])
 
-  if (itemQuery.isPending) {
+  if (itemQuery.isPending && !itemQuery.isPaused) {
     return (
       <div className="bg-canvas text-muted grid h-full place-items-center">
         <Loader2 className="h-5 w-5 animate-spin" />
@@ -228,16 +240,19 @@ export default function ContentDetailPage() {
     )
   }
 
-  if (itemQuery.isError || !itemQuery.data) {
+  if (!itemQuery.data) {
+    const missing = (itemQuery.error as { status?: number; code?: string } | null)?.status === 404
     return (
-      <div className="bg-canvas grid h-full place-items-center">
+      <main className="bg-canvas grid h-full place-items-center p-6">
         <div className="text-center">
-          <p className="text-ink text-[15px] font-medium">这份收藏不存在</p>
-          <Link to="/" className="lib-focus text-accent mt-3 inline-block text-[12px] underline">
-            返回收藏库
+          {missing ? <p className="text-ink text-[15px] font-medium">这份收藏不存在</p> : (
+            <ReadError message="暂时无法读取这份收藏。" retry={() => void itemQuery.refetch()} pending={itemQuery.isFetching} />
+          )}
+          <Link to={returnPath} className="lib-focus text-accent mt-3 inline-block text-xs underline">
+            {backUrl.pathname === '/queue' ? '返回处理队列' : '返回收藏库'}
           </Link>
         </div>
-      </div>
+      </main>
     )
   }
 
@@ -257,22 +272,11 @@ export default function ContentDetailPage() {
           {!focus && (
             <button
               type="button"
-              onClick={() => {
-                // Return to the exact list view the user came from (filters + scroll).
-                const back = sessionStorage.getItem('guangji.library.back')
-                if (back && back.startsWith('/')) {
-                  // Mark the card so the list can restore keyboard focus.
-                  const url = new URL(back, window.location.origin)
-                  url.searchParams.set('focus', item.id)
-                  navigate(`${url.pathname}${url.search}`)
-                } else {
-                  navigate(`/?focus=${item.id}`)
-                }
-              }}
+              onClick={() => navigate(returnPath)}
               className="lib-focus text-ink-soft hover:bg-accent-soft inline-flex items-center gap-2 rounded-md px-2 py-1.5 text-[12px]"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              返回收藏库
+              {backUrl.pathname === '/queue' ? '返回处理队列' : '返回收藏库'}
             </button>
           )}
           <div className={`ml-auto flex flex-wrap items-center gap-1.5 ${focus ? 'hidden' : ''}`}>
@@ -336,6 +340,11 @@ export default function ContentDetailPage() {
             </button>
           )}
         </header>
+        {(itemQuery.isError || itemQuery.isPaused) && (
+          <div className="mx-auto max-w-5xl px-4">
+            <ReadError message="连接已中断，正在显示上次读取的内容。" retry={() => void itemQuery.refetch()} pending={itemQuery.isFetching} />
+          </div>
+        )}
 
         <div
           className={
@@ -371,15 +380,28 @@ export default function ContentDetailPage() {
                   onRegisterSeek={registerSeek}
                 />
               ) : articleQuery.data ? (
+                <>
+                  {(articleQuery.isError || articleQuery.isPaused) && <ReadError message="正文更新失败，正在显示上次读取的内容。" retry={() => void articleQuery.refetch()} pending={articleQuery.isFetching} />}
                 <ArticleReader
                   item={item}
                   article={articleQuery.data}
                   readingSize={preferences.readingSize}
                   focus={focus}
                 />
+                </>
               ) : item.archive_status === 'ready' ? (
-                <div className="lib-cover border-line bg-paper overflow-hidden rounded-[var(--radius-card)] border">
-                  <CoverArt seed={item.id} title={item.title} kind={item.kind} />
+                <div className="border-line bg-paper rounded-[var(--radius-card)] border p-6">
+                  {articleQuery.isPending && !articleQuery.isPaused ? (
+                    <p role="status" className="text-muted inline-flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />正在读取正文…</p>
+                  ) : (
+                    <ReadError
+                      message={(articleQuery.error as { status?: number } | null)?.status === 404
+                        ? '本地正文暂不可用，收藏记录仍然保留。'
+                        : '暂时无法读取正文，请检查连接后重试。'}
+                      retry={() => void articleQuery.refetch()} pending={articleQuery.isFetching}
+                    />
+                  )}
+                  {item.source_url && <a href={item.source_url} target="_blank" rel="noreferrer noopener" className="lib-focus text-accent mt-3 inline-flex items-center gap-1 text-sm underline">打开原文<ExternalLink className="h-3 w-3" /></a>}
                 </div>
               ) : (
                 <div className="border-line-strong bg-paper rounded-[var(--radius-card)] border border-dashed px-6 py-12 text-center">
@@ -653,13 +675,11 @@ export default function ContentDetailPage() {
                     className="lib-scroll text-ink placeholder:text-muted/60 mt-3 min-h-[120px] w-full flex-1 resize-y border-0 bg-transparent text-[14px] leading-[1.85] focus:outline-none"
                   />
                   <div className="border-line mt-3 flex items-center justify-between gap-2 border-t pt-3">
-                    <span className="text-muted text-[10px]">
-                      {note.length ? `${note.length} 字` : '留下一点自己的理解'}
-                    </span>
+                    <span role="status" className="text-muted text-[11px]">{draftStatus}</span>
                     <button
                       type="button"
-                      onClick={() => saveNote.mutate()}
-                      disabled={saveNote.isPending}
+                      onClick={() => saveNote.mutate({ itemId: id, content: note })}
+                      disabled={saveNote.isPending || !draft.ready}
                       className="lib-focus bg-accent hover:bg-accent-strong rounded-full px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-60"
                     >
                       {saveNote.isPending ? '保存中…' : '保存想法'}
@@ -712,10 +732,11 @@ export default function ContentDetailPage() {
                   placeholder="哪一句触动了你？把自己的理解留在这里。"
                   className="lib-scroll border-line bg-paper text-ink min-h-[160px] w-full resize-y rounded-[var(--radius-control)] border p-3 text-[13px] leading-relaxed placeholder:text-[#a5b0a3]"
                 />
+                <p role="status" className="text-muted mt-2 text-[11px]">{draftStatus}</p>
                 <button
                   type="button"
-                  onClick={() => saveNote.mutate()}
-                  disabled={saveNote.isPending}
+                  onClick={() => saveNote.mutate({ itemId: id, content: note })}
+                  disabled={saveNote.isPending || !draft.ready}
                   className="lib-focus bg-accent hover:bg-accent-strong mt-2 w-full rounded-[var(--radius-control)] px-3 py-2 text-[12px] font-medium text-white disabled:opacity-60"
                 >
                   {saveNote.isPending ? '保存中…' : '保存想法'}
@@ -757,13 +778,11 @@ export default function ContentDetailPage() {
               className="lib-scroll text-ink placeholder:text-muted/60 mt-5 min-h-0 flex-1 resize-none border-0 bg-transparent text-[15px] leading-[1.9] focus:outline-none"
             />
             <div className="border-line mt-4 flex items-center justify-between gap-3 border-t pt-4">
-              <span className="text-muted text-[11px]">
-                {note.length ? `${note.length} 字` : '让收藏成为自己的知识'}
-              </span>
+              <span role="status" className="text-muted text-[11px]">{draftStatus}</span>
               <button
                 type="button"
-                onClick={() => saveNote.mutate()}
-                disabled={saveNote.isPending}
+                onClick={() => saveNote.mutate({ itemId: id, content: note })}
+                disabled={saveNote.isPending || !draft.ready}
                 className="lib-focus bg-accent hover:bg-accent-strong rounded-full px-5 py-2 text-[13px] font-medium text-white disabled:opacity-60"
               >
                 {saveNote.isPending ? '保存中…' : '保存想法'}

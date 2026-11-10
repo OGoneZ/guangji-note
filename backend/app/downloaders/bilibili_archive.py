@@ -11,6 +11,7 @@ from yt_dlp.networking.exceptions import HTTPError, RequestError
 from yt_dlp.utils import DownloadError, parse_http_range
 from yt_dlp.utils.traversal import traverse_obj
 
+from app.downloaders.shared_audio import SharedAudioMixin
 from app.services.processing_progress import report
 
 SLOW_BYTES_PER_SECOND = 512 * 1024
@@ -48,7 +49,7 @@ class _InvalidResume(Exception):
     pass
 
 
-class BilibiliArchiveDL(YoutubeDL):
+class BilibiliArchiveDL(SharedAudioMixin, YoutubeDL):
     _resume_total = None
 
     def __init__(self, options):

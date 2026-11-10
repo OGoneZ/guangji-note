@@ -1,6 +1,5 @@
 import type {
   DeployStatus,
-  GenerateRequest,
   Model,
   Provider,
   ProviderCreatePayload,
@@ -50,6 +49,7 @@ interface AiProvider {
   configured: boolean
   base_url?: string
   models: string[]
+  model_details?: Model[]
 }
 
 interface AiTranscriber {
@@ -69,8 +69,8 @@ export async function getProviders(): Promise<Provider[]> {
     type: provider.type,
     enabled: provider.enabled ? 1 : 0,
     base_url: provider.base_url,
-    // Keys are write-only now; the options page shows "已配置" instead of a value.
-    api_key: provider.configured ? '' : '',
+    configured: provider.configured,
+    api_key: '',
   }))
 }
 
@@ -85,11 +85,15 @@ export async function setDownloaderCookie(platform: string, cookie: string): Pro
   })
 }
 
-export async function getDownloaderCookie(platform: string): Promise<string | null> {
+export async function getDownloaderCookie(platform: string): Promise<boolean> {
   // Secrets are never echoed; the UI only learns whether a cookie is configured.
   const rows = await request<{ platform: string, configured: boolean }[]>('/api/settings/platforms')
   const row = rows.find(entry => entry.platform === platform)
-  return row?.configured ? '' : null
+  return Boolean(row?.configured)
+}
+
+export async function clearDownloaderCookie(platform: string): Promise<void> {
+  await request(`/api/settings/platforms/${platform}`, { method: 'DELETE' })
 }
 
 // ---- Provider CRUD ----
@@ -111,6 +115,7 @@ export async function updateProvider(payload: ProviderUpdatePayload): Promise<{ 
   const updated = await request<{ id: string, configured: boolean }>(`/api/settings/providers/${payload.id}`, {
     method: 'PATCH',
     body: JSON.stringify({
+      name: payload.name,
       base_url: payload.base_url,
       api_key: payload.api_key,
       enabled: payload.enabled === undefined ? undefined : Boolean(payload.enabled),
@@ -122,7 +127,8 @@ export async function updateProvider(payload: ProviderUpdatePayload): Promise<{ 
 export async function getProviderById(id: string): Promise<Provider> {
   const providers = await getProviders()
   const found = providers.find(provider => provider.id === id)
-  if (!found) throw new Error('未找到该提供商')
+  if (!found)
+    throw new Error('未找到该提供商')
   return found
 }
 
@@ -134,7 +140,17 @@ export async function connectTest(id: string): Promise<void> {
 export async function listAllModels(providerId: string): Promise<Model[]> {
   const data = await request<{ providers: AiProvider[] }>('/api/settings/ai')
   const provider = (data.providers ?? []).find(entry => entry.id === providerId)
-  return (provider?.models ?? []).map(name => ({ id: name, model_name: name, provider_id: providerId }))
+  // Older backends expose names only. They remain selectable, but cannot be
+  // deleted safely until the server supplies actual database IDs.
+  return provider?.model_details ?? (provider?.models ?? []).map(name => ({ id: null, model_name: name, provider_id: providerId }))
+}
+
+export async function isModelConfigured(providerId: string, modelName: string): Promise<boolean> {
+  if (!providerId || !modelName)
+    return false
+  const data = await request<{ providers: AiProvider[] }>('/api/settings/ai')
+  const provider = data.providers?.find(entry => entry.id === providerId)
+  return Boolean(provider?.enabled && provider.configured && provider.models.includes(modelName))
 }
 
 export async function addModel(providerId: string, modelName: string): Promise<void> {
@@ -144,7 +160,7 @@ export async function addModel(providerId: string, modelName: string): Promise<v
   })
 }
 
-export async function deleteModel(modelId: number | string): Promise<void> {
+export async function deleteModel(modelId: number): Promise<void> {
   await request(`/api/settings/models/${modelId}`, { method: 'DELETE' })
 }
 
@@ -190,8 +206,6 @@ export async function downloadTranscriberModel(modelSize: WhisperModelSize, tran
 
 // ---- RAG Chat ----
 
-
-
 // ---- Monitor ----
 export async function getDeployStatus(): Promise<DeployStatus> {
   const data = await request<{ deploy: DeployStatus }>('/api/settings/status')
@@ -208,30 +222,36 @@ export async function getSysHealth(): Promise<{ ok: boolean, msg?: string }> {
   }
 }
 
-/**
- * 收藏到广记收藏库（新 API）。
- *
- * 旧接口 /api/generate_note 与 /api/task_status 已随工作区一起下线，扩展现在
- * 只负责「收藏 + 可选归档/笔记」，进度通过任务列表查询。
- */
-export async function generateNote(
-  payload: GenerateRequest & { note?: boolean },
-): Promise<{ task_id: string }> {
-  const body = {
-    url: payload.video_url,
-    title: '',
-    collection_ids: [],
-    tags: [],
-    archive: true,
-    // 只有用户在设置里选好模型时才顺带排队笔记；收藏本身不依赖 AI。
-    note: Boolean(payload.note),
-    style: payload.style || '',
+export interface CollectionPreview {
+  kind: string
+  platform: string
+  existing: {
+    id: string
+    title: string
+    archive_status: string
+    note_status: string
+    trashed: boolean
+  } | null
+}
+
+export function previewLibraryCollection(url: string) {
+  return request<CollectionPreview>('/api/library/items/preview', {
+    method: 'POST',
+    body: JSON.stringify({ url }),
+  })
+}
+
+export const listLibraryCollections = () => request<{ id: string, name: string }[]>('/api/library/collections')
+
+export function collectionDetailUrl(id: string) {
+  const root = (settings.value.libraryUrl?.trim() || backendUrl()).replace(/\/$/, '')
+  try {
+    const url = new URL(root)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:')
+      return undefined
+    return `${root}/items/${encodeURIComponent(id)}`
   }
-  const res = await request<{ item: { id: string }, created: boolean, jobs: unknown[] }>(
-    '/api/library/items',
-    { method: 'POST', body: JSON.stringify(body) },
-  )
-  return { task_id: res.item.id }
+  catch { return undefined }
 }
 
 interface LibraryJob {
@@ -240,25 +260,43 @@ interface LibraryJob {
   status: 'queued' | 'running' | 'ready' | 'failed' | 'canceled'
   stage: string
   error_message: string
+  progress?: { percent?: number }
 }
 
 export async function getTaskStatus(taskId: string): Promise<TaskStatusResponse> {
   const jobs = await request<LibraryJob[]>(
-    `/api/library/jobs?item_id=${encodeURIComponent(taskId)}`,
+    `/api/library/jobs?current=true&item_id=${encodeURIComponent(taskId)}`,
   )
   if (!jobs.length)
     return { status: 'SUCCESS', message: '已收藏', task_id: taskId }
 
-  const failed = jobs.find(job => job.status === 'failed')
-  if (failed)
-    return { status: 'FAILED', message: failed.error_message || `${failed.kind} 失败`, task_id: taskId }
-
-  if (jobs.some(job => job.status === 'running'))
-    return { status: 'DOWNLOADING', message: '正在处理', task_id: taskId }
-  if (jobs.some(job => job.status === 'queued'))
-    return { status: 'PENDING', message: '等待处理', task_id: taskId }
-
-  return { status: 'SUCCESS', message: '已归档', task_id: taskId }
+  const latest = new Map<string, LibraryJob>()
+  for (const job of jobs) {
+    if (!latest.has(job.kind))
+      latest.set(job.kind, job)
+  }
+  const current = [...latest.values()]
+  const running = current.find(job => job.status === 'running')
+  const labels: Record<string, string> = { archive: '保存本地副本', transcript: '转写', note: '生成笔记' }
+  if (running) {
+    const percent = running.progress?.percent
+    return {
+      status: 'DOWNLOADING',
+      message: `${labels[running.kind] ?? '正在处理'}${typeof percent === 'number' ? ` · ${Math.round(percent)}%` : ''}`,
+      task_id: taskId,
+    }
+  }
+  if (current.some(job => job.status === 'queued'))
+    return { status: 'PENDING', message: '已收藏 · 等待后台处理', task_id: taskId }
+  const failed = current.find(job => job.status === 'failed' || job.status === 'canceled')
+  if (failed) {
+    return {
+      status: 'FAILED',
+      message: `已收藏 · ${labels[failed.kind] ?? '处理'}${failed.status === 'canceled' ? '已取消' : '失败'}${failed.error_message ? ` · ${failed.error_message}` : ''}`,
+      task_id: taskId,
+    }
+  }
+  return { status: 'SUCCESS', message: '已收藏 · 后台处理完成', task_id: taskId }
 }
 
 export async function ping(): Promise<boolean> {
@@ -292,7 +330,7 @@ export function resolveImageUrl(url: string | undefined | null): string {
   if (url.startsWith('/'))
     return `${base}${url}`
   // B 站封面、抖音封面等会做 referer 校验；走后端代理
-  if (/(hdslb|byteimg|kpcdn|akamaized|ytimg)\.com/i.test(url))
+  if (/(?:hdslb|byteimg|kpcdn|akamaized|ytimg)\.com/i.test(url))
     return `${base}/api/image_proxy?url=${encodeURIComponent(url)}`
   return url
 }

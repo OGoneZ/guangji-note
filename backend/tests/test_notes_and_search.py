@@ -84,7 +84,7 @@ def test_transcript_audio_download_failure_keeps_archive_independent(client, mon
     }).json()["data"]["item"]["id"]
 
     monkeypatch.setattr(transcript_service, "platform_subtitles", lambda platform, url: None)
-    def fail_audio(*args):
+    def fail_audio(*args, **kwargs):
         raise RuntimeError("audio download failed")
     monkeypatch.setattr(transcript_service.archive_service, "download_audio", fail_audio)
 
@@ -149,6 +149,32 @@ def test_note_job_creates_version_and_retries_without_touching_archive(client, m
     assert "要点一" in note["content"]
     assert video.stat().st_mtime == archive_mtime, "生成笔记不应改动归档文件"
     assert video.is_file()
+
+
+def test_default_note_survives_new_versions(client):
+    item_id = client.post("/api/library/items", json={
+        "url": "https://www.bilibili.com/video/BV1u9em63E2q", "title": "默认笔记测试",
+    }).json()["data"]["item"]["id"]
+    url = f"/api/library/items/{item_id}/notes"
+    with SessionLocal() as db:
+        first = note_service.persist(db, item_id, {"markdown": "第一版"})
+        first_id = first.id
+        db.commit()
+
+    assert client.get(url).json()["data"][0]["is_default"] is False
+    assert client.put(f"{url}/{first_id}/default").json()["data"][0]["is_default"] is True
+    with SessionLocal() as db:
+        second = note_service.persist(db, item_id, {"markdown": "第二版"})
+        second_id = second.id
+        db.commit()
+
+    versions = client.get(url).json()["data"]
+    assert [(version["id"], version["is_default"]) for version in versions] == [
+        (second_id, False), (first_id, True),
+    ]
+    assert client.put(f"{url}/missing/default").status_code == 404
+    versions = client.put(f"{url}/{second_id}/default").json()["data"]
+    assert [version["is_default"] for version in versions] == [True, False]
 
 
 def test_note_failure_keeps_other_states_intact(client, monkeypatch, provider):

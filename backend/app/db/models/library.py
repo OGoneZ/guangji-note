@@ -53,6 +53,7 @@ class LibraryItem(Base):
     # Article snapshots keep their text here so the search index survives
     # ordinary item updates (star / tag / trash) that fire the FTS triggers.
     body_text = Column(Text, nullable=False, default="")
+    default_note_version_id = Column(String(32), nullable=True)
     cover_asset_id = Column(String(32), nullable=True)
     duration_seconds = Column(Float, nullable=True)
     reading_seconds = Column(Integer, nullable=True)
