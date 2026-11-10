@@ -68,6 +68,7 @@ export default function ProcessingPanel({ item }: { item: ContentItemDetail }) {
   const detailed = working || failed || expanded
   return (
     <section
+      id="processing-progress"
       aria-label="内容处理进度"
       className={`min-w-0 rounded-xl border p-4 sm:p-5 ${failed ? 'border-[#e4c7b6] bg-[#fffaf6]' : 'border-line bg-paper'}`}
     >
@@ -244,7 +245,7 @@ export default function ProcessingPanel({ item }: { item: ContentItemDetail }) {
                       : entry.kind === 'note' &&
                           ['dependency_failed', 'transcript_required'].includes(job.error_code)
                         ? '重试转写并生成笔记'
-                        : `重试${entry.kind === 'archive' ? '归档' : entry.kind === 'transcript' ? '转写' : '笔记'}`}
+                        : `重试${entry.kind === 'archive' ? '保存副本' : entry.kind === 'transcript' ? '转写' : '生成 AI 笔记'}`}
                   </button>
                 )}
               </li>

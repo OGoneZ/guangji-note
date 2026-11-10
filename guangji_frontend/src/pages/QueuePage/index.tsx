@@ -222,7 +222,11 @@ export default function QueuePage() {
                               onClick={() => action.mutate({ id: job.id, cancel: false })}
                               className="lib-focus lib-tap text-accent px-2 underline disabled:opacity-40"
                             >
-                              {job.kind === 'transcript' ? '重试转写' : '重试'}
+                              {job.kind === 'transcript'
+                                ? '重试转写'
+                                : job.kind === 'archive'
+                                  ? '重试保存副本'
+                                  : '重试生成 AI 笔记'}
                             </button>
                           )
                         )}

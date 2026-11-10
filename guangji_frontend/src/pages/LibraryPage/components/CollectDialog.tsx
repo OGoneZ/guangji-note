@@ -506,7 +506,7 @@ export default function CollectDialog({
                       to="/settings"
                       className="lib-focus text-accent mt-1 inline-block text-[10px] underline"
                     >
-                      去配置模型
+                      配置模型服务
                     </Link>
                   )}
                 </span>
@@ -546,9 +546,9 @@ export default function CollectDialog({
                   />
                 </div>
                 <div>
-                  <span className="text-ink mb-1.5 block text-[12px] font-medium">模型提供商</span>
+                  <span className="text-ink mb-1.5 block text-[12px] font-medium">模型服务</span>
                   <LibrarySelect
-                    ariaLabel="模型提供商"
+                    ariaLabel="模型服务"
                     value={providerId || '__none__'}
                     onChange={value => {
                       setProviderId(value === '__none__' ? '' : value)
@@ -606,7 +606,7 @@ export default function CollectDialog({
                   : existing?.trashed
                     ? '恢复收藏'
                     : existing
-                      ? '保存到所选收藏夹 / 标签'
+                      ? '更新收藏夹与标签'
                       : '加入收藏库'}
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -617,7 +617,11 @@ export default function CollectDialog({
                   onClick={() => submit('missing')}
                   className="lib-focus lib-tap border-line rounded border px-4 text-xs"
                 >
-                  补做选中的步骤
+                  {archive && note && canNote && hasAi
+                    ? '保存副本并生成 AI 笔记'
+                    : archive
+                      ? '保存本地副本'
+                      : '生成 AI 笔记'}
                 </button>
               )}
             </DialogFooter>

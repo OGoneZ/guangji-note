@@ -460,7 +460,7 @@ export default function LibraryPage() {
             className="lib-focus lib-tap bg-accent hover:bg-accent-strong inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] px-3.5 py-2 text-[12px] font-medium text-white"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
-            收集内容
+            添加收藏
           </button>
         </header>
 
@@ -511,7 +511,7 @@ export default function LibraryPage() {
               }}
               className="lib-focus text-muted hover:text-ink ml-auto"
             >
-              退出
+              退出批量选择
             </button>
           </div>
         )}

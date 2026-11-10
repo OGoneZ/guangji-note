@@ -1,6 +1,17 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BookOpen, Check, ChevronDown, ListOrdered, Loader2, MessageCircle, Pencil, ScrollText, Settings2, Sparkles } from 'lucide-react'
+import {
+  BookOpen,
+  Check,
+  ChevronDown,
+  ListOrdered,
+  Loader2,
+  MessageCircle,
+  Pencil,
+  ScrollText,
+  Settings2,
+  Sparkles,
+} from 'lucide-react'
 import toast from 'react-hot-toast'
 import LibrarySelect from '@/components/library/LibrarySelect'
 import ReadError from '@/components/library/ReadError'
@@ -15,6 +26,7 @@ import {
   getTranscript,
   listAskTurns,
   listNotes,
+  listJobs,
   renameTranscriptSpeaker,
   setDefaultNote,
   startNote,
@@ -82,11 +94,19 @@ export default function InsightPanel({
     refetchInterval: notePending ? 2500 : false,
   })
 
+  const jobsQuery = useQuery({
+    queryKey: ['library', 'jobs', item.id],
+    queryFn: () => listJobs(item.id),
+  })
+  const failedNoteJob = (Array.isArray(jobsQuery.data) ? jobsQuery.data : []).some(
+    job => job.kind === 'note' && ['failed', 'canceled'].includes(job.status)
+  )
   const versions = notesQuery.data ?? []
   const defaultVersionId = versions.find(version => version.is_default)?.id
-  const activeVersion = versions.find(version => version.id === versionId)
-    ?? versions.find(version => version.id === defaultVersionId)
-    ?? versions[0]
+  const activeVersion =
+    versions.find(version => version.id === versionId) ??
+    versions.find(version => version.id === defaultVersionId) ??
+    versions[0]
   const activeVersionId = activeVersion?.id ?? ''
   const defaultNoteMutation = useMutation({
     mutationFn: (id: string) => setDefaultNote(item.id, id),
@@ -118,8 +138,9 @@ export default function InsightPanel({
   })
 
   const transcriptError = transcriptQuery.error as { status?: number; code?: string } | null
-  const transcriptMissing = transcriptError?.status === 404
-    && ['transcript_missing', 'not_ready'].includes(transcriptError.code ?? '')
+  const transcriptMissing =
+    transcriptError?.status === 404 &&
+    ['transcript_missing', 'not_ready'].includes(transcriptError.code ?? '')
 
   useEffect(() => {
     if (!transcriptPending) {
@@ -139,7 +160,11 @@ export default function InsightPanel({
     onError: (err: { msg?: string }) => toast.error(err?.msg || '无法开始生成笔记'),
   })
 
-  const [speakerEdit, setSpeakerEdit] = useState<{ id: string; name: string; revision: string } | null>(null)
+  const [speakerEdit, setSpeakerEdit] = useState<{
+    id: string
+    name: string
+    revision: string
+  } | null>(null)
   const renameSpeaker = useMutation({
     mutationFn: ({ id, name, revision }: { id: string; name: string; revision: string }) =>
       renameTranscriptSpeaker(item.id, id, name, revision),
@@ -196,7 +221,7 @@ export default function InsightPanel({
   const segments = useMemo(() => transcriptQuery.data?.segments ?? [], [transcriptQuery.data])
 
   const tabs: { id: Tab; label: string; icon: typeof BookOpen }[] = [
-    { id: 'note', label: '笔记', icon: BookOpen },
+    { id: 'note', label: 'AI 笔记', icon: BookOpen },
     // Timeline views only exist for video with a real timeline.
     ...(item.kind === 'video'
       ? ([
@@ -219,7 +244,7 @@ export default function InsightPanel({
       >
         <div className="flex items-center justify-between">
           <h2 className="text-ink text-[16px] font-semibold">
-            {layout === 'reader' ? '笔记与原文' : '理解这份内容'}
+            {layout === 'reader' ? 'AI 笔记与逐字稿' : 'AI 内容助手'}
           </h2>
           <Sparkles className="text-muted h-4 w-4" aria-hidden="true" />
         </div>
@@ -298,24 +323,49 @@ export default function InsightPanel({
               </p>
             )}
 
-            {(notesQuery.isError || notesQuery.isPaused) && <ReadError message="暂时无法读取笔记列表，已有笔记不会因此丢失。" retry={() => void notesQuery.refetch()} pending={notesQuery.isFetching} />}
-            {notesQuery.isPending && !notesQuery.isPaused && <p role="status" className="text-muted text-sm">正在读取笔记列表…</p>}
+            {(notesQuery.isError || notesQuery.isPaused) && (
+              <ReadError
+                message="暂时无法读取笔记列表，已有笔记不会因此丢失。"
+                retry={() => void notesQuery.refetch()}
+                pending={notesQuery.isFetching}
+              />
+            )}
+            {notesQuery.isPending && !notesQuery.isPaused && (
+              <p role="status" className="text-muted text-sm">
+                正在读取笔记列表…
+              </p>
+            )}
             {notesQuery.isSuccess && versions.length === 0 && !notePending && (
               <div>
                 <p className="text-muted text-[12px] leading-relaxed">
                   {item.note_status === 'failed'
                     ? '上次生成没有成功。笔记失败不影响收藏与本地归档，可以单独重试。'
-                    : '还没有笔记。笔记基于转写生成，不影响收藏本身。'}
+                    : '还没有 AI 笔记。生成时会自动准备所需正文或逐字稿。'}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => noteMutation.mutate()}
-                  disabled={noteMutation.isPending}
-                  className="lib-focus bg-accent hover:bg-accent-strong mt-3 inline-flex items-center gap-1.5 rounded-[var(--radius-control)] px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-60"
-                >
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  {item.note_status === 'failed' ? '重试生成笔记' : '生成笔记'}
-                </button>
+                {failedNoteJob ? (
+                  <a
+                    href="#processing-progress"
+                    onClick={event => {
+                      event.preventDefault()
+                      document
+                        .getElementById('processing-progress')
+                        ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+                    }}
+                    className="lib-focus text-accent mt-3 inline-block text-sm underline"
+                  >
+                    查看失败原因与重试
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => noteMutation.mutate()}
+                    disabled={noteMutation.isPending}
+                    className="lib-focus bg-accent hover:bg-accent-strong mt-3 inline-flex items-center gap-1.5 rounded-[var(--radius-control)] px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-60"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    {item.note_status === 'failed' ? '重试生成 AI 笔记' : '生成 AI 笔记'}
+                  </button>
+                )}
               </div>
             )}
 
@@ -325,7 +375,8 @@ export default function InsightPanel({
                   <details
                     className="group/versions relative w-[190px] max-w-full"
                     onBlur={event => {
-                      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
+                      if (!event.currentTarget.contains(event.relatedTarget))
+                        event.currentTarget.open = false
                     }}
                     onKeyDown={event => {
                       if (event.key === 'Escape' && event.currentTarget.open) {
@@ -337,12 +388,19 @@ export default function InsightPanel({
                   >
                     <summary className="lib-focus text-ink hover:bg-accent-soft flex h-8 cursor-pointer list-none items-center justify-between gap-2 rounded-[var(--radius-control)] px-2 text-xs [&::-webkit-details-marker]:hidden">
                       <span className="truncate">
-                        {activeVersion?.is_default ? '默认 · ' : activeVersion === versions[0] ? '最新 · ' : ''}
+                        {activeVersion?.is_default
+                          ? '默认 · '
+                          : activeVersion === versions[0]
+                            ? '最新 · '
+                            : ''}
                         {(activeVersion?.created_at ?? '').slice(5, 16).replace('T', ' ')}
                       </span>
-                      <ChevronDown className="text-muted size-4 shrink-0 group-open/versions:rotate-180" aria-hidden="true" />
+                      <ChevronDown
+                        className="text-muted size-4 shrink-0 group-open/versions:rotate-180"
+                        aria-hidden="true"
+                      />
                     </summary>
-                    <div className="border-line bg-paper absolute left-0 top-full z-20 mt-1 w-full rounded-[11px] border p-1.5 shadow-lg">
+                    <div className="border-line bg-paper absolute top-full left-0 z-20 mt-1 w-full rounded-[11px] border p-1.5 shadow-lg">
                       <p className="text-muted px-2.5 py-1.5 text-[10px]">笔记版本</p>
                       <div className="max-h-56 overflow-y-auto">
                         {versions.map((version, index) => (
@@ -358,9 +416,15 @@ export default function InsightPanel({
                                 {version.is_default ? '默认 · ' : index === 0 ? '最新 · ' : ''}
                                 {(version.created_at ?? '').slice(5, 16).replace('T', ' ')}
                               </span>
-                              {version.model_name && <span className="text-muted block truncate text-[10px]">{version.model_name}</span>}
+                              {version.model_name && (
+                                <span className="text-muted block truncate text-[10px]">
+                                  {version.model_name}
+                                </span>
+                              )}
                             </span>
-                            {version.id === activeVersionId && <Check className="text-accent size-3.5 shrink-0" aria-hidden="true" />}
+                            {version.id === activeVersionId && (
+                              <Check className="text-accent size-3.5 shrink-0" aria-hidden="true" />
+                            )}
                           </button>
                         ))}
                       </div>
@@ -373,9 +437,13 @@ export default function InsightPanel({
                               defaultNoteMutation.mutate(activeVersionId)
                             }
                           }}
-                          className="lib-focus text-accent hover:bg-accent-soft aria-disabled:text-muted aria-disabled:hover:bg-transparent w-full rounded-md px-2.5 py-2 text-left text-xs font-medium"
+                          className="lib-focus text-accent hover:bg-accent-soft aria-disabled:text-muted w-full rounded-md px-2.5 py-2 text-left text-xs font-medium aria-disabled:hover:bg-transparent"
                         >
-                          {defaultNoteMutation.isPending ? '保存中…' : activeVersion?.is_default ? '已设为默认' : '设为默认'}
+                          {defaultNoteMutation.isPending
+                            ? '保存中…'
+                            : activeVersion?.is_default
+                              ? '已设为默认'
+                              : '设为默认'}
                         </button>
                       </div>
                     </div>
@@ -387,16 +455,30 @@ export default function InsightPanel({
                     disabled={noteMutation.isPending}
                     className="lib-focus border-line text-ink-soft hover:bg-accent-soft ml-auto rounded border px-2 py-1 text-[10px]"
                   >
-                    生成新版本
+                    生成新的 AI 笔记
                   </button>
                 </div>
-                {(noteQuery.isError || noteQuery.isPaused) && <ReadError
-                  message={(noteQuery.error as { status?: number } | null)?.status === 404 ? '这个笔记版本暂不可用，请重新读取或选择其他版本。' : '暂时无法读取笔记正文，请重试。'}
-                  retry={() => { void noteQuery.refetch(); void notesQuery.refetch() }} pending={noteQuery.isFetching}
-                />}
+                {(noteQuery.isError || noteQuery.isPaused) && (
+                  <ReadError
+                    message={
+                      (noteQuery.error as { status?: number } | null)?.status === 404
+                        ? '这个笔记版本暂不可用，请重新读取或选择其他版本。'
+                        : '暂时无法读取笔记正文，请重试。'
+                    }
+                    retry={() => {
+                      void noteQuery.refetch()
+                      void notesQuery.refetch()
+                    }}
+                    pending={noteQuery.isFetching}
+                  />
+                )}
                 <div className="prose-note text-ink-soft text-[16px] leading-[1.9]">
                   {noteQuery.data && <Markdown>{noteQuery.data.content}</Markdown>}
-                  {noteQuery.isPending && !noteQuery.isPaused && <p role="status" className="text-muted text-sm">正在读取笔记正文…</p>}
+                  {noteQuery.isPending && !noteQuery.isPaused && (
+                    <p role="status" className="text-muted text-sm">
+                      正在读取笔记正文…
+                    </p>
+                  )}
                 </div>
               </>
             )}
@@ -405,8 +487,18 @@ export default function InsightPanel({
 
         {tab === 'chapters' && (
           <div>
-            {(chaptersQuery.isError || chaptersQuery.isPaused) && <ReadError message="暂时无法读取章节，请重试。" retry={() => void chaptersQuery.refetch()} pending={chaptersQuery.isFetching} />}
-            {chaptersQuery.isPending && !chaptersQuery.isPaused && <p role="status" className="text-muted text-sm">正在读取章节…</p>}
+            {(chaptersQuery.isError || chaptersQuery.isPaused) && (
+              <ReadError
+                message="暂时无法读取章节，请重试。"
+                retry={() => void chaptersQuery.refetch()}
+                pending={chaptersQuery.isFetching}
+              />
+            )}
+            {chaptersQuery.isPending && !chaptersQuery.isPaused && (
+              <p role="status" className="text-muted text-sm">
+                正在读取章节…
+              </p>
+            )}
             {chaptersQuery.isSuccess && chaptersQuery.data?.length === 0 && (
               <p className="text-muted text-[12px] leading-relaxed">
                 还没有可跳转的章节。章节来自带时间戳的转写，没有可靠时间戳时不会显示。
@@ -432,13 +524,23 @@ export default function InsightPanel({
 
         {tab === 'transcript' && (
           <div>
-            {transcriptQuery.isPending && !transcriptQuery.isPaused && <p role="status" className="text-muted text-sm">正在读取逐字稿…</p>}
-            {((transcriptQuery.isError && !transcriptMissing) || transcriptQuery.isPaused) && <ReadError message="暂时无法读取逐字稿，请重试。" retry={() => void transcriptQuery.refetch()} pending={transcriptQuery.isFetching} />}
+            {transcriptQuery.isPending && !transcriptQuery.isPaused && (
+              <p role="status" className="text-muted text-sm">
+                正在读取逐字稿…
+              </p>
+            )}
+            {((transcriptQuery.isError && !transcriptMissing) || transcriptQuery.isPaused) && (
+              <ReadError
+                message="暂时无法读取逐字稿，请重试。"
+                retry={() => void transcriptQuery.refetch()}
+                pending={transcriptQuery.isFetching}
+              />
+            )}
 
             {transcriptMissing && !transcriptQuery.data && (
               <div>
                 <p className="text-muted text-[12px] leading-relaxed">
-                  还没有可用的逐字稿。优先使用平台字幕，没有字幕时会从本地归档音轨转写。
+                  还没有可用的逐字稿。优先使用平台字幕，没有字幕时会自动准备音频并转写。
                 </p>
                 <button
                   type="button"
@@ -456,13 +558,15 @@ export default function InsightPanel({
                 <div className="border-line mb-2 border-b pb-3">
                   <p className="text-muted text-[11px]">
                     {SOURCE_LABEL[transcriptQuery.data.source] ?? transcriptQuery.data.source}
-                    {transcriptQuery.data.timestamps_trusted ? ' · 点击时间可跳转' : ' · 无可靠时间戳'}
+                    {transcriptQuery.data.timestamps_trusted
+                      ? ' · 点击时间可跳转'
+                      : ' · 无可靠时间戳'}
                   </p>
                   {transcriptQuery.data.source === 'remote-asr' && (
                     <details className="mt-1">
                       <summary className="lib-focus text-muted hover:text-accent inline-flex cursor-pointer list-none items-center gap-1.5 rounded-[var(--radius-control)] py-1 text-[11px] [&::-webkit-details-marker]:hidden">
                         <Settings2 className="size-3.5" aria-hidden="true" />
-                        转写设置
+                        说话人识别选项
                       </summary>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="text-muted text-[11px]">发言人数</span>
@@ -482,13 +586,26 @@ export default function InsightPanel({
                         <button
                           type="button"
                           className="lib-focus text-accent hover:bg-accent-soft rounded-[var(--radius-control)] px-2 py-1.5 text-xs disabled:opacity-60"
-                          disabled={transcriptPending || transcriptMutation.isPending || renameSpeaker.isPending}
-                          onClick={() => transcriptMutation.mutate(speakerCount === 'auto' ? undefined : Number(speakerCount))}
+                          disabled={
+                            transcriptPending ||
+                            transcriptMutation.isPending ||
+                            renameSpeaker.isPending
+                          }
+                          onClick={() =>
+                            transcriptMutation.mutate(
+                              speakerCount === 'auto' ? undefined : Number(speakerCount)
+                            )
+                          }
                         >
-                          {transcriptPending ? '处理中…' : '重新分析'}
+                          {transcriptPending ? '处理中…' : '重新转写'}
                         </button>
+                        <p className="text-muted w-full text-[11px]">
+                          重新生成逐字稿；如语音服务已启用说话人区分，将使用所选人数。
+                        </p>
                         {segments.some(segment => segment.speaker_name) && (
-                          <p className="text-muted w-full text-[11px]">重新分析可能改变发言者编号，届时需要重新命名。</p>
+                          <p className="text-muted w-full text-[11px]">
+                            重新转写会更新逐字稿，可能改变发言者编号，届时需要重新命名。
+                          </p>
                         )}
                       </div>
                     </details>
@@ -496,9 +613,15 @@ export default function InsightPanel({
                   {segments.some(segment => segment.speaker) && (
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       <span className="text-muted mr-1 text-[11px]">发言人</span>
-                      {[...new Map(segments.flatMap(segment =>
-                        segment.speaker ? [[segment.speaker, segment.speaker_name ?? ''] as const] : []
-                      ))].map(([id, name]) => (
+                      {[
+                        ...new Map(
+                          segments.flatMap(segment =>
+                            segment.speaker
+                              ? [[segment.speaker, segment.speaker_name ?? ''] as const]
+                              : []
+                          )
+                        ),
+                      ].map(([id, name]) => (
                         <button
                           key={id}
                           type="button"
@@ -506,8 +629,18 @@ export default function InsightPanel({
                           aria-expanded={speakerEdit?.id === id}
                           aria-controls={speakerEdit?.id === id ? speakerEditorId : undefined}
                           className="lib-focus bg-accent-soft text-accent hover:bg-accent-wash aria-expanded:bg-accent-wash inline-flex min-w-0 items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs transition-colors disabled:opacity-60"
-                          disabled={transcriptPending || transcriptMutation.isPending || renameSpeaker.isPending}
-                          onClick={() => setSpeakerEdit(speakerEdit?.id === id ? null : { id, name, revision: transcriptQuery.data!.revision })}
+                          disabled={
+                            transcriptPending ||
+                            transcriptMutation.isPending ||
+                            renameSpeaker.isPending
+                          }
+                          onClick={() =>
+                            setSpeakerEdit(
+                              speakerEdit?.id === id
+                                ? null
+                                : { id, name, revision: transcriptQuery.data!.revision }
+                            )
+                          }
                         >
                           <span className="truncate">{name || `发言者 ${id}`}</span>
                           <Pencil className="size-3 shrink-0" aria-hidden="true" />
@@ -524,7 +657,10 @@ export default function InsightPanel({
                         renameSpeaker.mutate(speakerEdit)
                       }}
                     >
-                      <label htmlFor={`${speakerEditorId}-name`} className="text-ink-soft text-xs font-medium">
+                      <label
+                        htmlFor={`${speakerEditorId}-name`}
+                        className="text-ink-soft text-xs font-medium"
+                      >
                         发言者 {speakerEdit.id} 的显示名称
                       </label>
                       <div className="flex flex-wrap items-center gap-2">
@@ -538,16 +674,31 @@ export default function InsightPanel({
                           className="lib-focus border-line bg-paper text-ink placeholder:text-muted h-8 min-w-[9rem] flex-1 rounded-[var(--radius-control)] border px-2.5 text-xs"
                           value={speakerEdit.name}
                           disabled={renameSpeaker.isPending}
-                          onChange={event => setSpeakerEdit({ ...speakerEdit, name: event.target.value })}
+                          onChange={event =>
+                            setSpeakerEdit({ ...speakerEdit, name: event.target.value })
+                          }
                         />
                         <div className="ml-auto flex items-center gap-1">
-                          <button type="button" disabled={renameSpeaker.isPending} onClick={() => setSpeakerEdit(null)} className="lib-focus text-ink-soft hover:bg-accent-soft rounded-[var(--radius-control)] px-2.5 py-1.5 text-xs disabled:opacity-60">取消</button>
-                          <button type="submit" disabled={renameSpeaker.isPending} className="lib-focus bg-accent hover:bg-accent-strong rounded-[var(--radius-control)] px-2.5 py-1.5 text-xs font-medium text-white disabled:opacity-60">
+                          <button
+                            type="button"
+                            disabled={renameSpeaker.isPending}
+                            onClick={() => setSpeakerEdit(null)}
+                            className="lib-focus text-ink-soft hover:bg-accent-soft rounded-[var(--radius-control)] px-2.5 py-1.5 text-xs disabled:opacity-60"
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={renameSpeaker.isPending}
+                            className="lib-focus bg-accent hover:bg-accent-strong rounded-[var(--radius-control)] px-2.5 py-1.5 text-xs font-medium text-white disabled:opacity-60"
+                          >
                             {renameSpeaker.isPending ? '保存中…' : '保存'}
                           </button>
                         </div>
                       </div>
-                      <p id={`${speakerEditorId}-hint`} className="text-muted text-[11px]">留空可恢复默认编号。</p>
+                      <p id={`${speakerEditorId}-hint`} className="text-muted text-[11px]">
+                        留空可恢复默认编号。
+                      </p>
                     </form>
                   )}
                 </div>
@@ -570,7 +721,9 @@ export default function InsightPanel({
                       </span>
                       <span className="min-w-0 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap">
                         {segment.speaker && (
-                          <span className="text-accent mr-2 text-xs">{segment.speaker_name || `发言者 ${segment.speaker}`}</span>
+                          <span className="text-accent mr-2 text-xs">
+                            {segment.speaker_name || `发言者 ${segment.speaker}`}
+                          </span>
                         )}
                         {segment.text}
                       </span>
@@ -601,7 +754,11 @@ export default function InsightPanel({
             </div>
 
             <div className="mt-3 flex flex-col gap-2.5">
-              {askTurnsQuery.isPending && !askTurnsQuery.isPaused && <p role="status" className="text-muted text-sm">正在读取问答记录…</p>}
+              {askTurnsQuery.isPending && !askTurnsQuery.isPaused && (
+                <p role="status" className="text-muted text-sm">
+                  正在读取问答记录…
+                </p>
+              )}
               {askTurnsQuery.isSuccess && turns.length === 0 && !pendingQuestion && (
                 <p className="text-muted text-[12px] leading-relaxed">
                   还没有提问。可以问它讲了什么、某个结论的依据，或者让它把一段内容用更简单的话解释一遍。
@@ -650,7 +807,13 @@ export default function InsightPanel({
                   <Loader2 className="h-3 w-3 animate-spin" /> 正在回答…
                 </span>
               )}
-              {(askTurnsQuery.isError || askTurnsQuery.isPaused) && <ReadError message="暂时无法读取问答记录，请重试。" retry={() => void askTurnsQuery.refetch()} pending={askTurnsQuery.isFetching} />}
+              {(askTurnsQuery.isError || askTurnsQuery.isPaused) && (
+                <ReadError
+                  message="暂时无法读取问答记录，请重试。"
+                  retry={() => void askTurnsQuery.refetch()}
+                  pending={askTurnsQuery.isFetching}
+                />
+              )}
             </div>
 
             <form

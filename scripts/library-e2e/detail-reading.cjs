@@ -65,7 +65,7 @@ const markdown = '# 完整的阅读正文\n\n## 清晰的层级\n\n'
       await page.getByRole('tabpanel').getByRole('button').first().waitFor();
       await page.getByRole('tab', { name: '章节', exact: true }).click();
       await page.getByRole('button', { name: /完整章节/ }).waitFor();
-      await page.getByRole('tab', { name: '笔记', exact: true }).click();
+      await page.getByRole('tab', { name: 'AI 笔记', exact: true }).click();
       await page.getByRole('heading', { name: '完整的阅读正文' }).waitFor();
       const geometry = await page.evaluate(() => {
         const card = document.querySelector('#content-reading').getBoundingClientRect();
@@ -95,20 +95,20 @@ const markdown = '# 完整的阅读正文\n\n## 清晰的层级\n\n'
       assert.equal(await page.evaluate(() => {
         const root = document.querySelector('.h-dvh'); return root.scrollWidth <= root.clientWidth + 1;
       }), true, 'single-segment transcript does not overflow');
-      // Record a thought from the sticky toolbar, preserve drafts on close,
-      // and verify the existing save API rather than creating a second note store.
-      await page.getByRole('button', { name: '记想法', exact: true }).click();
-      const notebook = page.getByRole('dialog');
-      await notebook.getByRole('textbox', { name: '自己的想法', exact: true }).fill('边看边记的想法');
-      await notebook.getByRole('button', { name: '收起想法' }).click();
-      assert.equal(await page.locator('#video-inline-note').inputValue(), '边看边记的想法');
-      await page.getByRole('button', { name: '记想法', exact: true }).click();
-      assert.equal(await notebook.getByRole('textbox').inputValue(), '边看边记的想法');
-      await notebook.getByRole('button', { name: '保存想法', exact: true }).click();
+      // The toolbar now locates the single editor instead of opening a duplicate.
+      await page.getByRole('button', { name: '我的想法', exact: true }).click();
+      const notebook = page.locator('#video-inline-note');
+      assert.equal(await page.getByRole('dialog').count(), 0);
+      assert.equal(await notebook.evaluate(el => el === document.activeElement), true);
+      await notebook.fill('边看边记的想法');
+      await page.getByRole('tab', { name: 'AI 笔记', exact: true }).click();
+      await page.getByRole('button', { name: '我的想法', exact: true }).click();
+      assert.equal(await notebook.inputValue(), '边看边记的想法');
+      assert.equal(await page.getByRole('button', { name: '保存想法', exact: true }).count(), 1);
+      await page.getByRole('button', { name: '保存想法', exact: true }).click();
       await page.waitForFunction(() => document.body.innerText.includes('想法已保存'));
       assert.equal(savedThought, '边看边记的想法');
       assert.equal(saves, 1);
-      await page.keyboard.press('Escape');
       // Unreliable ASR timestamps must never become clickable citations.
       timestampTrusted = false;
       await page.reload();
@@ -118,7 +118,7 @@ const markdown = '# 完整的阅读正文\n\n## 清晰的层级\n\n'
       // Roving tab focus supports keyboard reading.
       await page.getByRole('tab', { name: '逐字稿', exact: true }).focus();
       await page.keyboard.press('Home');
-      assert.equal(await page.getByRole('tab', { name: '笔记', exact: true }).getAttribute('aria-selected'), 'true');
+      assert.equal(await page.getByRole('tab', { name: 'AI 笔记', exact: true }).getAttribute('aria-selected'), 'true');
       await page.getByRole('button', { name: '专注模式', exact: true }).first().click();
       assert.equal(await page.locator('#content-reading').isVisible(), false);
       await page.keyboard.press('Escape');

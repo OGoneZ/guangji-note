@@ -165,7 +165,7 @@ const job = {
       return Math.abs(scroller.scrollTop - expected) < 5;
     }, scrollBefore);
 
-    await page.getByRole('button', { name: '收集内容', exact: true }).click();
+    await page.getByRole('button', { name: '添加收藏', exact: true }).click();
     const collect = page.getByRole('dialog', { name: '收进你的收藏库' });
     await collect.getByLabel('内容链接').fill('https://example.com/new');
     await collect.getByText(/已识别链接/).waitFor();
@@ -180,7 +180,7 @@ const job = {
     if (!await folderPicker.isVisible()) await collect.getByText('标题、收藏夹和标签').click();
     await folderPicker.click();
     await page.getByRole('option', { name: '研究资料' }).click();
-    await collect.getByRole('button', { name: '保存到所选收藏夹 / 标签' }).click();
+    await collect.getByRole('button', { name: '更新收藏夹与标签' }).click();
     await collect.getByRole('button', { name: '查看详情' }).click();
     assert.equal(collectRequests[0].title, '保留我的标题');
     assert.equal(collectRequests[0].archive, false);

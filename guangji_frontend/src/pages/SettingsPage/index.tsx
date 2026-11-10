@@ -23,7 +23,8 @@ export default function SettingsPage() {
   const queryClient = useQueryClient()
   const { hash } = useLocation()
   useEffect(() => {
-    if (hash === '#ai' || hash === '#platforms') document.getElementById(hash.slice(1))?.scrollIntoView()
+    if (hash === '#ai' || hash === '#platforms')
+      document.getElementById(hash.slice(1))?.scrollIntoView()
   }, [hash])
   const facets = useQuery({ queryKey: queryKeys.facets(), queryFn: getFacets })
   const storage = useQuery({ queryKey: ['library', 'storage'], queryFn: getStorage, retry: false })
@@ -42,11 +43,11 @@ export default function SettingsPage() {
   const prefs = preferences.data
 
   return (
-    <div className="lib-scroll h-screen overflow-y-auto bg-canvas text-ink">
-      <header className="sticky top-0 z-10 flex items-center gap-3 border-b border-line bg-canvas/95 px-6 py-3 backdrop-blur">
+    <div className="lib-scroll bg-canvas text-ink h-screen overflow-y-auto">
+      <header className="border-line bg-canvas/95 sticky top-0 z-10 flex items-center gap-3 border-b px-6 py-3 backdrop-blur">
         <Link
           to="/"
-          className="lib-focus inline-flex items-center gap-2 rounded-md px-2 py-1.5 text-[12px] text-ink-soft hover:bg-accent-soft"
+          className="lib-focus text-ink-soft hover:bg-accent-soft inline-flex items-center gap-2 rounded-md px-2 py-1.5 text-[12px]"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           返回收藏库
@@ -54,11 +55,13 @@ export default function SettingsPage() {
       </header>
 
       <div className="mx-auto w-full max-w-[900px] px-6 py-8">
-        <span className="text-[11px] font-semibold tracking-[2px] text-accent">SETTINGS</span>
+        <span className="text-accent text-[11px] font-semibold tracking-[2px]">SETTINGS</span>
         <h1 className="mt-1.5 text-[28px] font-semibold tracking-[-0.5px]">设置与存储</h1>
-        <p className="mt-1 text-[13px] text-muted">收藏与阅读是基础能力，AI 与归档是可选能力，彼此不影响。</p>
+        <p className="text-muted mt-1 text-[13px]">
+          收藏与阅读是基础能力，AI 与归档是可选能力，彼此不影响。
+        </p>
 
-        <section className="mt-8 rounded-[var(--radius-card)] border border-line bg-paper p-6">
+        <section className="border-line bg-paper mt-8 rounded-[var(--radius-card)] border p-6">
           <h2 className="text-[15px] font-semibold">收藏库概览</h2>
           <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-5">
             {[
@@ -69,85 +72,106 @@ export default function SettingsPage() {
               { label: '回收站', value: facets.data?.trashed },
             ].map(entry => (
               <div key={entry.label}>
-                <div className="text-[22px] font-semibold tabular-nums text-ink">{entry.value ?? '—'}</div>
-                <div className="text-[11px] text-muted">{entry.label}</div>
+                <div className="text-ink text-[22px] font-semibold tabular-nums">
+                  {entry.value ?? '—'}
+                </div>
+                <div className="text-muted text-[11px]">{entry.label}</div>
               </div>
             ))}
           </div>
         </section>
 
-        <section className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">
+        <section className="border-line bg-paper mt-5 rounded-[var(--radius-card)] border p-6">
           <h2 className="text-[15px] font-semibold">内容与归档</h2>
-          <p className="mt-1 text-[11px] text-muted">这些默认值决定「收集内容」弹窗的初始勾选，随时可以单次覆盖。</p>
+          <p className="text-muted mt-1 text-[11px]">
+            这些默认值决定「添加收藏」弹窗的初始勾选，随时可以单次覆盖。
+          </p>
 
-          {(preferences.isError || preferences.isPaused) && <ReadError message="暂时无法读取收藏偏好，请重试后再编辑。" retry={() => void preferences.refetch()} pending={preferences.isFetching} />}
-          {preferences.isPending && !preferences.isPaused && <p role="status" className="text-muted mt-3 text-sm">正在读取收藏偏好…</p>}
-          {prefs && <fieldset disabled={preferences.isError || preferences.isPaused || savePreferences.isPending} className="mt-4 min-w-0 divide-y divide-line">
-            <label className="flex items-center justify-between gap-4 py-3">
-              <span>
-                <span className="block text-[12px] text-ink">默认保存本地副本</span>
-                <span className="block text-[11px] text-muted">收集时自动排队归档，通过校验才显示已归档</span>
-              </span>
-              <input
-                type="checkbox"
-                checked={Boolean(prefs?.archive_on_collect)}
-                disabled={!prefs}
-                onChange={event => savePreferences.mutate({ archive_on_collect: event.target.checked })}
-                className="h-4 w-4 accent-[var(--color-accent)]"
-              />
-            </label>
-
-            <label className="flex items-center justify-between gap-4 py-3">
-              <span>
-                <span className="block text-[12px] text-ink">默认生成 AI 笔记</span>
-                <span className="block text-[11px] text-muted">需要已配置模型；失败不影响收藏</span>
-              </span>
-              <input
-                type="checkbox"
-                checked={Boolean(prefs?.note_on_collect)}
-                disabled={!prefs}
-                onChange={event => savePreferences.mutate({ note_on_collect: event.target.checked })}
-                className="h-4 w-4 accent-[var(--color-accent)]"
-              />
-            </label>
-
-            <div className="flex items-center justify-between gap-4 py-3">
-              <span>
-                <span className="block text-[12px] text-ink">默认笔记风格</span>
-                <span className="block text-[11px] text-muted">收集时若勾选笔记，按这个风格生成</span>
-              </span>
-              <div className="w-[180px]">
-                <LibrarySelect
-                  ariaLabel="默认笔记风格"
-                  value={prefs?.note_style || '__default__'}
-                  onChange={value => savePreferences.mutate({ note_style: value === '__default__' ? '' : value })}
-                  options={[
-                    { value: '__default__', label: '默认风格' },
-                    { value: '结构化笔记', label: '结构化笔记' },
-                    { value: '简明摘要', label: '简明摘要' },
-                    { value: '学习卡片', label: '学习卡片' },
-                  ]}
+          {(preferences.isError || preferences.isPaused) && (
+            <ReadError
+              message="暂时无法读取收藏偏好，请重试后再编辑。"
+              retry={() => void preferences.refetch()}
+              pending={preferences.isFetching}
+            />
+          )}
+          {preferences.isPending && !preferences.isPaused && (
+            <p role="status" className="text-muted mt-3 text-sm">
+              正在读取收藏偏好…
+            </p>
+          )}
+          {prefs && (
+            <fieldset
+              disabled={preferences.isError || preferences.isPaused || savePreferences.isPending}
+              className="divide-line mt-4 min-w-0 divide-y"
+            >
+              <label className="flex items-center justify-between gap-4 py-3">
+                <span>
+                  <span className="text-ink block text-[12px]">默认保存本地副本</span>
+                  <span className="text-muted block text-[11px]">
+                    收集时自动排队归档，通过校验才显示已归档
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(prefs?.archive_on_collect)}
+                  disabled={!prefs}
+                  onChange={event =>
+                    savePreferences.mutate({ archive_on_collect: event.target.checked })
+                  }
+                  className="h-4 w-4 accent-[var(--color-accent)]"
                 />
-              </div>
-            </div>
+              </label>
 
-            <div className="flex items-center justify-between gap-4 py-3">
-              <span>
-                <span className="block text-[12px] text-ink">归档画质上限</span>
-                <span className="block text-[11px] text-muted">由后端环境变量 LIBRARY_ARCHIVE_MAX_HEIGHT 决定</span>
-              </span>
-              <span className="text-[12px] tabular-nums text-ink-soft">
-                {storage.data ? `${storage.data.max_height}p` : '—'}
-              </span>
-            </div>
-          </fieldset>}
+              <label className="flex items-center justify-between gap-4 py-3">
+                <span>
+                  <span className="text-ink block text-[12px]">默认生成 AI 笔记</span>
+                  <span className="text-muted block text-[11px]">
+                    需要已配置模型；失败不影响收藏
+                  </span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(prefs?.note_on_collect)}
+                  disabled={!prefs}
+                  onChange={event =>
+                    savePreferences.mutate({ note_on_collect: event.target.checked })
+                  }
+                  className="h-4 w-4 accent-[var(--color-accent)]"
+                />
+              </label>
+
+              <div className="flex items-center justify-between gap-4 py-3">
+                <span>
+                  <span className="text-ink block text-[12px]">默认笔记风格</span>
+                  <span className="text-muted block text-[11px]">
+                    收集时若勾选笔记，按这个风格生成
+                  </span>
+                </span>
+                <div className="w-[180px]">
+                  <LibrarySelect
+                    ariaLabel="默认笔记风格"
+                    value={prefs?.note_style || '__default__'}
+                    onChange={value =>
+                      savePreferences.mutate({ note_style: value === '__default__' ? '' : value })
+                    }
+                    options={[
+                      { value: '__default__', label: '默认风格' },
+                      { value: '结构化笔记', label: '结构化笔记' },
+                      { value: '简明摘要', label: '简明摘要' },
+                      { value: '学习卡片', label: '学习卡片' },
+                    ]}
+                  />
+                </div>
+              </div>
+            </fieldset>
+          )}
         </section>
 
-        <section className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">
+        <section className="border-line bg-paper mt-5 rounded-[var(--radius-card)] border p-6">
           <h2 className="text-[15px] font-semibold">阅读与观看</h2>
-          <div className="mt-4 divide-y divide-line">
+          <div className="divide-line mt-4 divide-y">
             <div className="flex items-center justify-between gap-4 py-3">
-              <span className="text-[12px] text-ink">收藏库密度</span>
+              <span className="text-ink text-[12px]">收藏库密度</span>
               <div className="w-[180px]">
                 <LibrarySelect
                   ariaLabel="收藏库密度"
@@ -161,7 +185,7 @@ export default function SettingsPage() {
               </div>
             </div>
             <div className="flex items-center justify-between gap-4 py-3">
-              <span className="text-[12px] text-ink">阅读字号</span>
+              <span className="text-ink text-[12px]">阅读字号</span>
               <div className="w-[180px]">
                 <LibrarySelect
                   ariaLabel="阅读字号"
@@ -182,44 +206,55 @@ export default function SettingsPage() {
 
         <PlatformSection />
 
-        <section className="mt-5 rounded-[var(--radius-card)] border border-line bg-paper p-6">
+        <section className="border-line bg-paper mt-5 rounded-[var(--radius-card)] border p-6">
           <h2 className="flex items-center gap-2 text-[15px] font-semibold">
-            <HardDrive className="h-4 w-4 text-accent" aria-hidden="true" />
+            <HardDrive className="text-accent h-4 w-4" aria-hidden="true" />
             存储与安全
           </h2>
 
           {storage.isError ? (
-            <div role="alert" className="mt-3 rounded-md bg-[#f7ece6] px-3 py-2.5 text-[11px] text-warn">
+            <div
+              role="alert"
+              className="text-warn mt-3 rounded-md bg-[#f7ece6] px-3 py-2.5 text-[11px]"
+            >
               归档目录当前不可访问。请检查存储挂载或权限；已有收藏不受影响。
             </div>
           ) : (
             <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
               {[
-                { label: '已归档文件', value: storage.data ? `${storage.data.archived_files}` : '—' },
+                {
+                  label: '已归档文件',
+                  value: storage.data ? `${storage.data.archived_files}` : '—',
+                },
                 { label: '归档占用', value: gb(storage.data?.archived_bytes) },
                 { label: '剩余空间', value: gb(storage.data?.free_bytes) },
-                { label: '归档画质上限', value: storage.data ? `${storage.data.max_height}p` : '—' },
+                {
+                  label: '归档画质上限',
+                  value: storage.data ? `${storage.data.max_height}p` : '—',
+                },
               ].map(entry => (
                 <div key={entry.label}>
-                  <dt className="text-[11px] text-muted">{entry.label}</dt>
-                  <dd className="mt-0.5 text-[16px] font-semibold tabular-nums text-ink">{entry.value}</dd>
+                  <dt className="text-muted text-[11px]">{entry.label}</dt>
+                  <dd className="text-ink mt-0.5 text-[16px] font-semibold tabular-nums">
+                    {entry.value}
+                  </dd>
                 </div>
               ))}
             </dl>
           )}
 
           {storage.data && (
-            <p className="mt-4 break-all rounded-md bg-[#f0f4ec] px-3 py-2 text-[11px] text-[#6f7d6a]">
+            <p className="mt-4 rounded-md bg-[#f0f4ec] px-3 py-2 text-[11px] break-all text-[#6f7d6a]">
               归档目录：{storage.data.archive_label}
             </p>
           )}
 
-          <div className="mt-5 border-t border-line pt-4">
-            <h3 className="flex items-center gap-2 text-[12px] font-medium text-ink">
-              <ShieldCheck className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+          <div className="border-line mt-5 border-t pt-4">
+            <h3 className="text-ink flex items-center gap-2 text-[12px] font-medium">
+              <ShieldCheck className="text-accent h-3.5 w-3.5" aria-hidden="true" />
               回收站
             </h3>
-            <p className="mt-1 text-[11px] leading-relaxed text-muted">
+            <p className="text-muted mt-1 text-[11px] leading-relaxed">
               收藏的删除只是移入回收站。清空会同时删除这些内容在本地归档目录里的文件，不可恢复。
             </p>
             <TrashMaintenance />

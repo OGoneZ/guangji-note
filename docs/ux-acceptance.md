@@ -13,3 +13,12 @@
 - 浏览器 `settings-connections.cjs` 在 1440px / 390px 验证；`reliability.cjs` 验证读取错误恢复、草稿隔离、保存竞态和模型下载完成。
 - 已知既有构建提示：React Fast Refresh lint 警告，依赖的 eval / bundle 大小及 Browserslist 提示。无新增检查错误。
 - 收藏与阅读附加回归：`detail-reading.cjs`（1440/1024/768/390px）、`processing-feedback.cjs`（1440/390px）、`ux-workflows.cjs`（390px）全部通过。
+
+## 第二批：按钮语义与重复入口
+
+- 视频只保留一个想法编辑区，顶部入口定位并聚焦该编辑区；保留草稿、保存竞态与条目隔离能力。
+- 区分 AI 笔记与我的想法；副本保存、排队、重试使用一致名称；失败任务的重试集中到处理进度。
+- 导出按 Markdown / TXT / VTT / ZIP 标明结果；更多菜单收纳低频操作，删除仍有确认。
+- 删除重复的画质设置展示；笔记风格只有一个设置入口。
+- 验收通过：前端 typecheck / test（17）/ lint / build；后端收藏、归档、笔记与导出相关测试（64）。
+- 浏览器通过：`action-clarity.cjs`（1440/390px）、`detail-reading.cjs`（1440/1024/768/390px）、`reliability.cjs`、`processing-feedback.cjs`（1440/390px）、`ux-workflows.cjs`（1440/390px），并回归第一批配置流程。

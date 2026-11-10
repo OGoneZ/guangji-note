@@ -55,7 +55,7 @@ const item = {
     const retry = message => page.getByRole('alert').filter({ hasText: message }).getByRole('button', { name: '重试', exact: true });
     await page.goto(base + '/items/reliability');
     await retry('笔记列表').waitFor();
-    assert.equal(await page.getByRole('button', { name: '生成笔记', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: '生成 AI 笔记', exact: true }).count(), 0);
     failing = ''; await retry('笔记列表').click();
     await page.getByRole('heading', { name: '已恢复的笔记正文' }).waitFor();
     failing = '/notes/v1'; await page.reload();
