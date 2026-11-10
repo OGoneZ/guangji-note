@@ -114,12 +114,10 @@ const server = http.createServer(async (request, response) => {
       await command('Input.dispatchMouseEvent', { type: 'mousePressed', ...position, button: 'left', clickCount: 1 });
       await command('Input.dispatchMouseEvent', { type: 'mouseReleased', ...position, button: 'left', clickCount: 1 });
     }
-    await waitFor("document.body.innerText.includes('小红书测试内容') && !!document.querySelector('option[value=\"test-folder\"]')");
-    await evaluate(`(() => {
-      const picker = document.querySelector('select');
-      picker.value = 'test-folder';
-      picker.dispatchEvent(new Event('change', { bubbles: true }));
-    })()`);
+    await waitFor("document.body.innerText.includes('小红书测试内容') && !!document.querySelector('[role=combobox]')");
+    await evaluate("document.querySelector('[role=combobox]').click()");
+    await waitFor("[...document.querySelectorAll('[role=option]')].some(option => option.textContent.trim() === '稍后整理')");
+    await evaluate("[...document.querySelectorAll('[role=option]')].find(option => option.textContent.trim() === '稍后整理').click()");
     await waitFor("[...document.querySelectorAll('button')].some(button => button.textContent.trim() === '收藏当前页' && !button.disabled)");
     await click('收藏当前页');
     await waitFor("!![...document.querySelectorAll('a')].find(link => link.textContent.trim() === '打开这条收藏')");

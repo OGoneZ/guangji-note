@@ -147,7 +147,7 @@ browser.contextMenus?.onClicked.addListener(async (info, tab) => {
   const result = await collectPage({ url, title: info.linkUrl ? undefined : tab?.title })
   await panel
   if (tab?.id !== undefined) {
-    await browser.action.setBadgeText({ tabId: tab.id, text: result.ok ? '✓' : '!' })
+    await browser.action.setBadgeText({ tabId: tab.id, text: result.ok ? 'OK' : '!' })
     await browser.action.setTitle({ tabId: tab.id, title: result.ok ? result.task.message : result.error })
   }
 })

@@ -65,7 +65,8 @@ const server = http.createServer(async (request, response) => {
     await page.getByRole('status').filter({ hasText: '网页与此扩展' }).waitFor();
     assert.equal(ai.default_model_name, 'manual-model');
     await nav.getByRole('button', { name: '语音转写' }).click();
-    await page.getByLabel('接口协议').selectOption('openai');
+    await page.getByRole('combobox', { name: '接口协议', exact: true }).click();
+    await page.getByRole('option', { name: /OpenAI 兼容转写接口/ }).click();
     await page.getByLabel('转写地址（Endpoint）').fill('https://asr.example/v1/audio/transcriptions');
     await page.getByLabel('API Key（可选）').fill('isolated-asr-key');
     await page.getByLabel('模型名称', { exact: true }).fill('whisper-1');
@@ -88,6 +89,16 @@ const server = http.createServer(async (request, response) => {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       fs.mkdirSync('/tmp/guangji-ux-acceptance', { recursive: true });
       await page.screenshot({ path: `/tmp/guangji-ux-acceptance/extension-settings-${width}.png` });
+      const picker = page.getByRole('combobox', { name: '接口协议', exact: true });
+      await picker.click();
+      const menu = page.getByRole('listbox');
+      const rect = await menu.boundingBox();
+      assert.ok(rect.x >= 0 && rect.x + rect.width <= width + 1 && rect.y >= 0 && rect.y + rect.height <= 1001);
+      await page.screenshot({ animations: 'disabled', path: `/tmp/guangji-ux-acceptance/extension-select-${width}.png` });
+      await picker.press('Escape');
+      assert.equal(await page.getByRole('listbox').count(), 0);
+      assert.equal(await page.locator('select:visible, datalist').count(), 0);
+      assert.equal(await page.evaluate(() => /[\u{1F300}-\u{1FAFF}\u{FE0F}]/u.test(document.body.innerText)), false);
     }
     assert.deepEqual(errors, []);
     console.log('PASS production extension settings: custom model discovery fallback, inference test, shared defaults, ASR test/save/reload, draft retention, responsive navigation');

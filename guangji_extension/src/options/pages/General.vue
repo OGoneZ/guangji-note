@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import LibrarySelect from '~/components/LibrarySelect.vue'
 import { getModelsByProvider, getProviders, ping } from '~/logic/api'
 import { settings, settingsReady } from '~/logic/storage'
 import { type Model, NOTE_STYLES, type Provider } from '~/logic/types'
@@ -78,7 +79,7 @@ async function refreshModels(providerId: string) {
 async function testConnection() {
   status.value = { kind: 'idle', text: '正在测试…' }
   const ok = await ping()
-  status.value = ok ? { kind: 'ok', text: '后端连通 ✓' } : { kind: 'err', text: '无法连接后端，请检查地址、端口与 CORS' }
+  status.value = ok ? { kind: 'ok', text: '后端连通' } : { kind: 'err', text: '无法连接后端，请检查地址、端口与 CORS' }
 }
 
 watch(() => settings.value?.providerId, (id) => {
@@ -157,19 +158,11 @@ onMounted(async () => {
       </h2>
       <label class="flex flex-col gap-1 text-sm">
         <span class="text-gray-600">模型服务</span>
-        <select v-model="settings.providerId" class="input" :disabled="!loaded || loading">
-          <option value="">— 选择模型服务 —</option>
-          <option v-for="p in providers" :key="p.id" :value="p.id">
-            {{ p.name }} <span v-if="p.type === 'built-in'">(内置)</span>
-          </option>
-        </select>
+        <LibrarySelect v-model="settings.providerId" aria-label="模型服务" :options="[{ value: '', label: '选择模型服务' }, ...providers.map(p => ({ value: p.id, label: p.name }))]" :disabled="!loaded || loading" />
       </label>
       <label class="flex flex-col gap-1 text-sm">
         <span class="text-gray-600">模型</span>
-        <select v-model="settings.modelName" class="input" :disabled="!loaded || loading || !settings.providerId || modelsLoading || !modelsReady">
-          <option value="">— 选择模型 —</option>
-          <option v-for="m in models" :key="m.model_name" :value="m.model_name">{{ m.model_name }}</option>
-        </select>
+        <LibrarySelect v-model="settings.modelName" aria-label="默认模型" :options="[{ value: '', label: '选择模型' }, ...models.map(m => ({ value: m.model_name, label: m.model_name }))]" :disabled="!loaded || loading || !settings.providerId || modelsLoading || !modelsReady" />
         <span v-if="modelsReady && settings.providerId && models.length === 0" class="text-xs text-amber-700">
           该模型服务还没添加可用模型，去「模型模型服务」页编辑
         </span>
@@ -205,21 +198,11 @@ onMounted(async () => {
       <div class="grid grid-cols-2 gap-3 text-sm">
         <label class="flex flex-col gap-1">
           <span>归档画质</span>
-          <select
-            :value="settings.archiveQuality ?? ''" class="input"
-            @change="settings.archiveQuality = ($event.target as HTMLSelectElement).value as typeof settings.archiveQuality"
-          >
-            <option value="">跟随服务端</option>
-            <option value="720p">720p</option>
-            <option value="1080p">1080p</option>
-            <option value="original">原始画质</option>
-          </select>
+          <LibrarySelect :model-value="settings.archiveQuality ?? ''" aria-label="归档画质" :options="[{ value: '', label: '跟随服务端' }, { value: '720p', label: '720p', description: '更省空间' }, { value: '1080p', label: '1080p', description: '清晰度与空间的平衡' }, { value: 'original', label: '原始画质' }]" @update:model-value="settings.archiveQuality = $event as typeof settings.archiveQuality" />
         </label>
         <label class="flex flex-col gap-1">
           <span>笔记风格</span>
-          <select v-model="settings.style" class="input">
-            <option v-for="style in NOTE_STYLES" :key="style.value" :value="style.value">{{ style.label }}</option>
-          </select>
+          <LibrarySelect v-model="settings.style" aria-label="笔记风格" :options="NOTE_STYLES" />
         </label>
       </div>
     </section>

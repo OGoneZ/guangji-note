@@ -1,29 +1,32 @@
+import { Blocks } from 'lucide-react'
 import type * as React from 'react'
-import * as Icons from '@lobehub/icons';
+import * as Icons from '@lobehub/icons'
 
 interface AILogoProps {
-    name: string;               // 图标名称（区分大小写！如 OpenAI、DeepSeek）
-    style?: 'Color' | 'Text' | 'Outlined' | 'Glyph';
-    size?: number;
+  name: string // 图标名称（区分大小写！如 OpenAI、DeepSeek）
+  style?: 'Color' | 'Text' | 'Outlined' | 'Glyph'
+  size?: number
 }
 
 const AILogo = ({ name, style = 'Color', size = 24 }: AILogoProps) => {
-    const Icon = (name ? Icons[name as keyof typeof Icons] : undefined) as
-        | (React.ComponentType<{ size?: number }> & Record<string, unknown>)
-        | undefined;
-    if (!Icon) {
-        if (name && name !== 'custom') {
-            console.warn(`AILogo: 未匹配到图标，使用占位: ${name}`);
-        }
-        return <span style={{ fontSize: size }}>🚫</span>;
+  const Icon = (name ? Icons[name as keyof typeof Icons] : undefined) as
+    | (React.ComponentType<{ size?: number }> & Record<string, unknown>)
+    | undefined
+  if (!Icon) {
+    if (name && name !== 'custom') {
+      console.warn(`AILogo: 未匹配到图标，使用占位: ${name}`)
     }
+    return <Blocks size={size} aria-hidden="true" />
+  }
 
-    const Variant = Icon[style as keyof typeof Icon] as React.ComponentType<{ size?: number }> | undefined;
-    if (!Variant) {
-        return <Icon size={size} />;
-    }
+  const Variant = Icon[style as keyof typeof Icon] as
+    | React.ComponentType<{ size?: number }>
+    | undefined
+  if (!Variant) {
+    return <Icon size={size} />
+  }
 
-    return <Variant size={size} />;
-};
+  return <Variant size={size} />
+}
 
-export default AILogo;
+export default AILogo

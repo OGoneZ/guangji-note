@@ -133,7 +133,8 @@ const item = {
     await page.getByText('已下载', { exact: true }).waitFor();
     assert.ok(downloadReads >= 3, 'download status refreshes to completion without a page reload');
     failing = '/settings/ai';
-    await page.getByRole('combobox', { name: 'Whisper 模型规格' }).selectOption('base');
+    await page.getByRole('combobox', { name: 'Whisper 模型规格' }).click();
+    await page.getByRole('option', { name: 'base', exact: true }).click();
     await page.getByRole('button', { name: '保存转写配置' }).click();
     await retry('AI 配置').waitFor();
     assert.equal(await page.getByRole('button', { name: '添加模型服务' }).isDisabled(), true);

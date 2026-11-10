@@ -110,7 +110,7 @@ function BackendInitDialog({ open, failed = false, lastError = null, onRetry, on
                 <Button size="sm" variant="outline" onClick={handleCopy} className="gap-1.5">
                   <Clipboard className="w-4 h-4" />
                   {copyResult === 'ok'
-                    ? '已复制 ✓'
+                    ? '已复制'
                     : copyResult === 'fail'
                       ? '复制失败'
                       : '复制启动日志'}

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import toast from 'react-hot-toast'
 import ReadError from '@/components/library/ReadError'
+import LibrarySelect from '@/components/library/LibrarySelect'
 import {
   getAiSettings,
   saveTranscriberSettings,
@@ -106,36 +107,43 @@ function TranscriberForm({ current }: { current: AiSettings['transcriber'] }) {
       <fieldset disabled={busy} className="mt-4 grid min-w-0 gap-4 sm:grid-cols-2">
         <label className="text-sm sm:col-span-2">
           转写方式
-          <select
-            aria-label="转写方式"
+          <LibrarySelect
+            ariaLabel="转写方式"
             value={engine}
-            onChange={e => change(() => setEngine(e.target.value))}
-            className={input}
-          >
-            {current.available_types.map(type => (
-              <option key={type.value} value={type.value}>
-                {type.value === 'remote-asr' ? '自定义语音服务' : type.label}
-              </option>
-            ))}
-          </select>
+            onChange={value => change(() => setEngine(value))}
+            className="mt-1"
+            disabled={busy}
+            options={current.available_types.map(type => ({
+              value: type.value,
+              label: type.value === 'remote-asr' ? '自定义语音服务' : type.label,
+            }))}
+          />
         </label>
         {engine === 'remote-asr' && (
           <>
             <label className="text-sm">
               接口协议
-              <select
+              <LibrarySelect
+                ariaLabel="接口协议"
                 value={remote.protocol}
-                onChange={e =>
-                  patch({
-                    protocol: e.target.value as RemoteAsrConfig['protocol'],
-                    diarization: false,
-                  })
+                onChange={value =>
+                  patch({ protocol: value as RemoteAsrConfig['protocol'], diarization: false })
                 }
-                className={input}
-              >
-                <option value="custom">自部署 ASR 接口</option>
-                <option value="openai">OpenAI 兼容转写接口</option>
-              </select>
+                disabled={busy}
+                className="mt-1"
+                options={[
+                  {
+                    value: 'custom',
+                    label: '自部署 ASR 接口',
+                    description: '使用现有自部署服务的转写协议',
+                  },
+                  {
+                    value: 'openai',
+                    label: 'OpenAI 兼容转写接口',
+                    description: '使用标准兼容接口，需要指定模型',
+                  },
+                ]}
+              />
             </label>
             <label className="text-sm">
               模型名称{remote.protocol === 'custom' ? '（可选）' : ''}
@@ -301,17 +309,16 @@ function TranscriberForm({ current }: { current: AiSettings['transcriber'] }) {
           <>
             <label className="text-sm sm:col-span-2">
               Whisper 模型规格
-              <select
+              <LibrarySelect
+                ariaLabel="Whisper 模型规格"
                 value={size}
-                onChange={e => change(() => setSize(e.target.value))}
-                className={input}
-              >
-                {(
+                onChange={value => change(() => setSize(value))}
+                disabled={busy}
+                className="mt-1"
+                options={(
                   current.whisper_model_sizes ?? ['tiny', 'base', 'small', 'medium', 'large-v3']
-                ).map(value => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
+                ).map(value => ({ value, label: value }))}
+              />
             </label>
             <div className="sm:col-span-2">
               <h3 className="text-sm font-medium">本地转写模型</h3>

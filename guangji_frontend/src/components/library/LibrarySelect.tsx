@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import '@/styles/choice.css'
 import {
   Select,
   SelectContent,
@@ -29,6 +30,7 @@ interface LibrarySelectProps {
   placeholder?: string
   variant?: 'filter' | 'field'
   className?: string
+  disabled?: boolean
   footer?: ReactNode
 }
 
@@ -41,40 +43,61 @@ export default function LibrarySelect({
   variant = 'field',
   className = '',
   footer,
+  disabled = false,
 }: LibrarySelectProps) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      if (trigger.current?.matches(':disabled')) setOpen(false)
+    })
+    for (let node: Element | null = trigger.current; node; node = node.parentElement)
+      observer.observe(node, { attributes: true, attributeFilter: ['disabled'] })
+    return () => observer.disconnect()
+  }, [])
   const filter = variant === 'filter'
 
   return (
-    <Select value={value} onValueChange={onChange}>
+    <Select
+      value={value}
+      onValueChange={next => {
+        if (!trigger.current?.matches(':disabled')) onChange(next)
+      }}
+      disabled={disabled}
+      open={open}
+      onOpenChange={next => {
+        if (!next || !trigger.current?.matches(':disabled')) setOpen(next)
+      }}
+    >
       <SelectTrigger
+        ref={trigger}
         aria-label={ariaLabel}
-        className={[
-          'lib-focus lib-tap group gap-2 rounded-[var(--radius-control)] text-[12px] text-ink transition-colors data-[state=open]:[&>svg]:rotate-180',
-          filter
-            ? 'h-8 w-auto min-w-[104px] border-transparent bg-transparent px-2 hover:border-line hover:bg-accent-soft data-[state=open]:border-line-strong data-[state=open]:bg-paper'
-            : 'h-[42px] w-full border-line bg-[#fafcf8] px-3 hover:border-line-strong data-[state=open]:border-[#77a189] data-[state=open]:bg-paper',
-          className,
-        ].join(' ')}
+        data-variant={filter ? 'filter' : 'field'}
+        className={`choice-trigger ${className}`}
       >
-        <SelectValue placeholder={placeholder} />
+        <SelectValue placeholder={placeholder}>
+          {options.find(option => option.value === value)?.label}
+        </SelectValue>
       </SelectTrigger>
       <SelectContent
         position="popper"
         sideOffset={6}
-        className="z-[60] max-h-[320px] min-w-[var(--radix-select-trigger-width)] rounded-[11px] border-[#dce5d7] bg-[#fffffc] p-1.5 shadow-[0_12px_35px_rgba(36,59,46,0.10),0_2px_5px_rgba(36,59,46,0.03)]"
+        align="start"
+        collisionPadding={12}
+        className="choice-panel"
       >
-        <div className="px-2.5 pb-1.5 pt-1.5 text-[10px] tracking-[0.6px] text-[#8b9486]">{ariaLabel}</div>
+        <div className="choice-caption">{ariaLabel}</div>
         {options.map(option => (
           <SelectItem
             key={option.value}
             value={option.value}
             disabled={option.disabled}
-            className="lib-focus min-h-[40px] cursor-pointer rounded-md py-2 pl-2.5 pr-8 text-[12px] text-ink-soft data-[highlighted]:bg-[#e4eedf] data-[highlighted]:text-[#315842] data-[state=checked]:bg-accent-wash data-[state=checked]:font-semibold data-[state=checked]:text-[#2f6248]"
+            className="choice-option"
           >
             <span className="flex flex-col gap-0.5">
               <span>{option.label}</span>
               {option.description && (
-                <span className="text-[10px] font-normal text-[#899481]">{option.description}</span>
+                <span className="choice-description">{option.description}</span>
               )}
             </span>
           </SelectItem>

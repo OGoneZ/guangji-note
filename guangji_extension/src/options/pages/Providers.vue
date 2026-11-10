@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import LibrarySelect from '~/components/LibrarySelect.vue'
 import {
   addModel,
   addProvider,
@@ -426,7 +427,7 @@ onMounted(refresh)
               :title="p.enabled === 1 ? '已启用，点击禁用' : '已禁用，点击启用'"
               @click.stop="toggleEnabled(p)"
             >
-              {{ p.enabled === 1 ? "✓ 启用" : "○ 禁用" }}
+              {{ p.enabled === 1 ? "已启用" : "已停用" }}
             </button>
           </div>
         </div>
@@ -488,15 +489,7 @@ onMounted(refresh)
             <p class="text-xs text-gray-500">
               填写 API 基础地址，如 https://api.example.com/v1。
             </p>
-            <datalist id="discovered-models">
-              <option v-for="model in discovered" :key="model" :value="model" />
-            </datalist>
-            <label v-if="isCreating" class="text-sm">模型名称<input
-              v-model="newModelName"
-              class="input w-full mt-1"
-              list="discovered-models"
-              placeholder="选择模型或手动输入模型 ID"
-            ></label>
+            <label v-if="isCreating" class="text-sm">模型名称<LibrarySelect v-model="newModelName" editable aria-label="模型名称" class="mt-1 min-w-0 flex-1" :options="[...new Set([...discovered, ...models.map(model => model.model_name)])].map(value => ({ value, label: value }))" :disabled="busy" placeholder="选择模型或手动输入模型 ID" /></label>
             <label v-if="isCreating" class="flex gap-2 text-sm"><input
               v-model="makeDefault"
               type="checkbox"
@@ -555,12 +548,7 @@ onMounted(refresh)
               </button>
             </p>
             <div class="flex gap-2">
-              <input
-                v-model="newModelName"
-                list="discovered-models"
-                class="input min-w-0 flex-1"
-                placeholder="例如 gpt-4o-mini"
-              >
+              <LibrarySelect v-model="newModelName" editable aria-label="模型名称" class="mt-1 min-w-0 flex-1" :options="[...new Set([...discovered, ...models.map(model => model.model_name)])].map(value => ({ value, label: value }))" :disabled="busy" placeholder="例如 gpt-4o-mini" />
               <button class="btn-secondary" @click="addNewModel">
                 添加模型
               </button>

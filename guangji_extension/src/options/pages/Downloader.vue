@@ -52,7 +52,7 @@ async function syncFromBrowser(p: CookiePlatform) {
   r.status = { kind: 'idle', text: '从浏览器读取并同步…' }
   const res = await syncCookieToBackend(p)
   r.status = res.ok
-    ? { kind: 'ok', text: `已同步 ${res.count} 条 cookie ✓` }
+    ? { kind: 'ok', text: `已同步 ${res.count} 条 cookie` }
     : { kind: 'err', text: res.error || '同步失败' }
   if (res.ok)
     await refreshOne(p)
@@ -69,7 +69,7 @@ async function saveManual(p: CookiePlatform) {
     await setDownloaderCookie(p, r.cookie.trim())
     r.cookie = ''
     r.configured = true
-    r.status = { kind: 'ok', text: '已保存 ✓' }
+    r.status = { kind: 'ok', text: '已保存' }
   }
   catch (e) {
     r.status = { kind: 'err', text: `保存失败：${(e as Error).message}` }

@@ -5,15 +5,16 @@ import ProvidersPage from './pages/Providers.vue'
 import TranscriberPage from './pages/Transcriber.vue'
 import DownloaderPage from './pages/Downloader.vue'
 import MonitorPage from './pages/Monitor.vue'
+import AppIcon from '~/components/AppIcon.vue'
 import BrandLogo from '~/components/BrandLogo.vue'
 import { settings } from '~/logic/storage'
 
 const TABS = [
-  { id: 'general', label: '连接与收藏偏好', icon: '⚙️', component: GeneralPage },
-  { id: 'providers', label: '模型服务', icon: '🧠', component: ProvidersPage },
-  { id: 'transcriber', label: '语音转写', icon: '🎙️', component: TranscriberPage },
-  { id: 'downloader', label: '平台连接', icon: '🍪', component: DownloaderPage },
-  { id: 'monitor', label: '运行状态', icon: '📊', component: MonitorPage },
+  { id: 'general', label: '连接与收藏偏好', icon: 'settings', component: GeneralPage },
+  { id: 'providers', label: '模型服务', icon: 'models', component: ProvidersPage },
+  { id: 'transcriber', label: '语音转写', icon: 'microphone', component: TranscriberPage },
+  { id: 'downloader', label: '平台连接', icon: 'link', component: DownloaderPage },
+  { id: 'monitor', label: '运行状态', icon: 'activity', component: MonitorPage },
 ] as const
 
 const activeTab = ref<typeof TABS[number]['id']>('general')
@@ -38,7 +39,7 @@ const ActiveComponent = computed(() => TABS.find(t => t.id === activeTab.value)?
           :aria-current="activeTab === tab.id ? 'page' : undefined"
           @click="activeTab = tab.id"
         >
-          <span>{{ tab.icon }}</span>
+          <AppIcon :name="tab.icon" class="shrink-0" />
           <span>{{ tab.label }}</span>
         </button>
       </nav>

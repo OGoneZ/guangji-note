@@ -1,0 +1,84 @@
+/* Visual and keyboard acceptance for select/combobox controls. All APIs isolated. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { chromium } = require('./browser.cjs');
+const base = process.env.FRONTEND_URL || 'http://127.0.0.1:3015';
+(async () => {
+  assert.equal(fs.readFileSync('guangji_frontend/src/styles/choice.css', 'utf8'), fs.readFileSync('guangji_extension/src/styles/choice.css', 'utf8'), 'Web and extension share the same visual contract');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    for (const width of [1440, 390]) {
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      const errors = [], writes = [];
+      page.on('pageerror', error => errors.push(error.message));
+      const models = ['alpha-chat', 'beta-reasoner', 'a-very-long-model-name-'.repeat(12)];
+      await page.route('**/api/**', async route => {
+        const path = new URL(route.request().url()).pathname;
+        if (route.request().method() !== 'GET') writes.push(path);
+        let data = {};
+        if (path.endsWith('/settings/ai')) data = { providers: [], ready: false, default_provider_id: '', default_model_name: '', transcriber: { type: 'remote-asr', whisper_model_size: 'tiny', available_types: [{ value: 'remote-asr', label: '自定义语音服务' }, { value: 'fast-whisper', label: '本地 Whisper' }], whisper_model_sizes: ['tiny','base'] } };
+        else if (path.endsWith('/providers/discover')) data = { models };
+        else if (path.endsWith('/preferences')) data = { archive_on_collect: true, note_on_collect: false, note_style: '' };
+        else if (path.endsWith('/platforms')) data = [];
+        else if (path.endsWith('/proxy')) data = { enabled: false, url: '', effective: '' };
+        else if (path.endsWith('/settings/status')) data = { health: {}, deploy: {} };
+        else if (path.endsWith('/facets')) data = { total: 0, archived: 0, starred: 0, later: 0, trashed: 0, tags: [], collections: [], platforms: [] };
+        else if (path.endsWith('/storage')) data = { archived_files: 0, archived_bytes: 0, free_bytes: 1000, max_height: 1080, archive_label: 'test' };
+        else if (path.endsWith('/trash/preview')) data = { items: 0, files: 0, bytes: 0, snapshot: '' };
+        return route.fulfill({ json: { code: 0, data } });
+      });
+      await page.goto(base + '/settings');
+      const protocol = page.getByRole('combobox', { name: '接口协议', exact: true, includeHidden: true });
+      await protocol.click();
+      const menu = page.getByRole('listbox');
+      await menu.waitFor();
+      const bounds = await menu.boundingBox();
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width + 1 && bounds.y >= 0 && bounds.y + bounds.height <= 901);
+      assert.equal(Math.round((await protocol.boundingBox()).height), 42);
+      fs.mkdirSync('/tmp/guangji-ux-acceptance', { recursive: true });
+      await page.screenshot({ animations: 'disabled', path: `/tmp/guangji-ux-acceptance/web-select-${width}.png` });
+      await page.keyboard.press('Escape');
+      assert.equal(await protocol.evaluate(el => document.activeElement === el), true);
+      await protocol.press('ArrowDown');
+      await page.keyboard.press('End');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.querySelector('[aria-label="接口协议"]').textContent.includes('OpenAI 兼容'));
+      assert.equal(writes.length, 0, 'changing draft selects does not save');
+      await protocol.click();
+      await protocol.evaluate(el => { el.closest('fieldset').disabled = true; });
+      await page.waitForFunction(() => !document.querySelector('[role=listbox]'));
+      assert.equal(await protocol.isDisabled(), true);
+      await protocol.evaluate(el => { el.closest('fieldset').disabled = false; });
+      await page.getByRole('button', { name: '添加模型服务' }).click();
+      const form = page.locator('#ai form');
+      await form.getByLabel('服务地址（Endpoint）').fill('https://example.invalid/v1');
+      await form.getByLabel('API Key', { exact: true }).fill('test-key');
+      await form.getByRole('button', { name: '获取模型列表' }).click();
+      await form.getByRole('status').filter({ hasText: '发现 3 个模型' }).waitFor();
+      const combo = form.getByRole('combobox', { name: '模型名称', exact: true });
+      await combo.focus();
+      await combo.fill('beta');
+      await page.getByRole('option', { name: 'beta-reasoner', exact: true }).waitFor();
+      assert.equal(await page.getByRole('option').count(), 1);
+      await combo.press('ArrowDown');
+      await combo.press('Enter');
+      assert.equal(await combo.inputValue(), 'beta-reasoner');
+      await combo.fill('my-private-model');
+      await page.getByText('没有匹配的模型，可继续使用手动输入的名称。').waitFor();
+      await combo.press('Tab');
+      assert.equal(await combo.inputValue(), 'my-private-model');
+      assert.equal(await page.getByRole('listbox').count(), 0);
+      await combo.fill('');
+      await page.getByRole('option').last().waitFor();
+      const long = await page.getByRole('option').last().boundingBox();
+      assert.ok(long.x >= 0 && long.x + long.width <= width);
+      await page.screenshot({ animations: 'disabled', path: `/tmp/guangji-ux-acceptance/web-combobox-${width}.png` });
+      await combo.press('Escape');
+      assert.equal(await page.locator('select:not([aria-hidden="true"]):visible, datalist').count(), 0);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      assert.deepEqual(errors, []);
+      console.log(`${width}px: unified menu geometry, keyboard/escape/focus, disabled fieldset, searchable and manual model IDs, long labels passed`);
+      await page.close();
+    }
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exit(1); });

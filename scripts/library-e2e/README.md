@@ -67,3 +67,11 @@ node scripts/library-e2e/extension-settings.cjs
 - `extension-settings.cjs`：加载生产扩展，连接临时 API，验证相同的模型与 ASR 流程、默认模型同步、切换分类保留草稿及窄屏布局。无需真实后端或密钥。
 
 验收截图保存在系统临时目录 `guangji-ux-acceptance`，不包含真实收藏数据。
+
+## 下拉控件视觉与键盘验收
+
+```sh
+node scripts/library-e2e/select-controls.cjs
+```
+
+覆盖 1440/390px 的菜单尺寸与定位、键盘选择、Escape 焦点返回、容器禁用、模型搜索与手动输入、长名称和无匹配提示。验证两端使用一致的视觉样式；展开菜单截图位于系统临时目录 `guangji-ux-acceptance`。扩展的 `extension-settings.cjs` 同时验证生产构建中的菜单和无 emoji 导航。

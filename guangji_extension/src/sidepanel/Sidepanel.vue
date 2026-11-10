@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import AppIcon from '~/components/AppIcon.vue'
 import BrandLogo from '~/components/BrandLogo.vue'
 import { collectionDetailUrl, getTaskStatus, resolveImageUrl } from '~/logic/api'
 import { settingsReady, tasks, tasksReady, upsertTask } from '~/logic/storage'
@@ -251,7 +252,7 @@ onUnmounted(() => {
           v-if="isDone"
           class="text-xs px-1.5 py-0.5 rounded bg-green-100 text-green-700 shrink-0"
           title="完成"
-        >✓</span>
+        ><AppIcon name="check" /></span>
         <span
           v-else-if="isFailed"
           class="text-xs px-1.5 py-0.5 rounded bg-red-100 text-red-700 shrink-0"

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import LibrarySelect from '~/components/LibrarySelect.vue'
 import type { RemoteAsrConfig } from '~/logic/types'
 import { testRemoteAsr } from '~/logic/api'
 
@@ -52,20 +53,7 @@ async function test() {
     <p class="text-xs text-gray-500">
       与网页共用配置。先测试连接与转写，再保存；无需修改环境变量。
     </p>
-    <label class="text-sm">接口协议<select
-      :value="modelValue.protocol"
-      class="input w-full mt-1"
-      @change="
-        patch({
-          protocol: ($event.target as HTMLSelectElement)
-            .value as RemoteAsrConfig['protocol'],
-          diarization: false,
-        })
-      "
-    >
-      <option value="custom">自部署 ASR 接口</option>
-      <option value="openai">OpenAI 兼容转写接口</option>
-    </select></label>
+    <label class="text-sm">接口协议<LibrarySelect :model-value="modelValue.protocol" aria-label="接口协议" class="mt-1" :options="[{ value: 'custom', label: '自部署 ASR 接口', description: '使用现有自部署服务的转写协议' }, { value: 'openai', label: 'OpenAI 兼容转写接口', description: '使用标准兼容接口，需要指定模型' }]" :disabled="testing" @update:model-value="patch({ protocol: $event as RemoteAsrConfig['protocol'], diarization: false })" /></label>
     <label class="text-sm">转写地址（Endpoint）<input
       :value="modelValue.url"
       type="url"

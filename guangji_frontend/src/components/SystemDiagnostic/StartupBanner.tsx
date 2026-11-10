@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Info, TriangleAlert, CircleAlert } from 'lucide-react'
 
 // 桌面端启动诊断横幅。监听 Tauri 侧 emit 的 backend-warning / backend-error / backend-terminated。
 // 只在 Tauri 环境生效；纯 web 环境（无 window.__TAURI_INTERNALS__）下静默不挂载。
@@ -100,20 +101,16 @@ const StartupBanner = () => {
     error: 'bg-red-50 border-red-300 text-red-900',
   }
 
-  const iconByLevel: Record<Severity, string> = {
-    info: 'ℹ️',
-    warning: '⚠️',
-    error: '✕',
-  }
+  const Icon = { info: Info, warning: TriangleAlert, error: CircleAlert }[banner.severity]
 
   return (
     <div
-      className={`fixed left-0 right-0 top-0 z-[9999] flex items-start gap-3 border-b px-4 py-2 text-sm shadow-sm ${colorByLevel[banner.severity]}`}
+      className={`fixed top-0 right-0 left-0 z-[9999] flex items-start gap-3 border-b px-4 py-2 text-sm shadow-sm ${colorByLevel[banner.severity]}`}
     >
-      <span className="text-lg">{iconByLevel[banner.severity]}</span>
-      <div className="flex-1 min-w-0">
+      <Icon className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+      <div className="min-w-0 flex-1">
         <div className="font-medium">{banner.title}</div>
-        <pre className="mt-0.5 whitespace-pre-wrap break-words font-sans text-xs opacity-90">
+        <pre className="mt-0.5 font-sans text-xs break-words whitespace-pre-wrap opacity-90">
           {banner.detail}
         </pre>
       </div>

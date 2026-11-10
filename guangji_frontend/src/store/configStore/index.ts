@@ -1,11 +1,11 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 interface SystemState {
-  showFeatureHint: boolean // ✅ 是否显示功能提示
+  showFeatureHint: boolean // 是否显示功能提示
   setShowFeatureHint: (value: boolean) => void
 
   // 后续如果有其他全局状态，可以继续加
-  sidebarCollapsed: boolean // ✅ 侧边栏是否收起
+  sidebarCollapsed: boolean // 侧边栏是否收起
   setSidebarCollapsed: (value: boolean) => void
 }
 // 暂不启用

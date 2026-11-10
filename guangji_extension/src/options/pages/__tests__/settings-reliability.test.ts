@@ -5,6 +5,7 @@ import Providers from '../Providers.vue'
 import Downloader from '../Downloader.vue'
 import General from '../General.vue'
 import Transcriber from '../Transcriber.vue'
+import LibrarySelect from '~/components/LibrarySelect.vue'
 import { settings } from '~/logic/storage'
 
 const api = vi.hoisted(() => ({
@@ -157,9 +158,9 @@ describe('settings failure and recovery', () => {
     api.getModelsByProvider.mockReturnValueOnce(new Promise((resolve) => {
       release = resolve
     }))
-    await wrapper.findAll('select')[0].setValue('beta')
+    wrapper.findAllComponents(LibrarySelect)[0].vm.$emit('update:modelValue', 'beta')
     expect(settings.value.modelName).toBe('')
-    await wrapper.findAll('select')[0].setValue('alpha')
+    wrapper.findAllComponents(LibrarySelect)[0].vm.$emit('update:modelValue', 'alpha')
     await flushPromises()
     release([{ ...model, model_name: 'late-beta-model' }])
     await flushPromises()
@@ -171,7 +172,7 @@ describe('settings failure and recovery', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('无法读取模型')
     expect(wrapper.text()).not.toContain('该供应商还没添加可用模型')
-    expect(wrapper.findAll('select')[1].attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('[role=combobox]')[1].attributes('disabled')).toBeDefined()
     await button(wrapper, '重试读取').trigger('click')
     await flushPromises()
     expect(wrapper.text()).not.toContain('无法读取模型')

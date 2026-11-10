@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import RemoteAsrFields from './RemoteAsrFields.vue'
+import LibrarySelect from '~/components/LibrarySelect.vue'
 import {
   downloadTranscriberModel,
   getTranscriberConfig,
@@ -136,13 +137,9 @@ onUnmounted(() => {
         <h2 class="font-semibold">
           引擎
         </h2>
-        <select v-model="selType" class="input">
-          <option v-for="opt in config.available_types" :key="opt.value" :value="opt.value">
-            {{ opt.value === 'remote-asr' ? '自定义语音服务' : opt.label }}
-          </option>
-        </select>
+        <LibrarySelect v-model="selType" aria-label="转写方式" :options="config.available_types.map(opt => ({ value: opt.value, label: opt.value === 'remote-asr' ? '自定义语音服务' : opt.label }))" :disabled="saving || remoteTesting || !!configError" />
         <p v-if="selType === 'mlx-whisper' && !config.mlx_whisper_available" class="text-xs text-red-600">
-          ⚠ 当前后端没有装 mlx_whisper 包（仅 macOS 可用）。如果不是 Mac，请改用 fast-whisper / Groq / 必剪 / 快手。
+          当前后端没有装 mlx_whisper 包（仅 macOS 可用）。如果不是 Mac，请改用 fast-whisper / Groq / 必剪 / 快手。
         </p>
       </section>
 
@@ -152,11 +149,7 @@ onUnmounted(() => {
         <h2 class="font-semibold">
           Whisper 模型大小
         </h2>
-        <select v-model="selSize" class="input">
-          <option v-for="s in config.whisper_model_sizes" :key="s" :value="s">
-            {{ s }}
-          </option>
-        </select>
+        <LibrarySelect v-model="selSize" aria-label="Whisper 模型规格" :options="config.whisper_model_sizes.map(value => ({ value, label: value }))" :disabled="saving || remoteTesting || !!configError" />
 
         <h3 class="text-sm font-medium mt-2">
           下载状态

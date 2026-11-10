@@ -1,4 +1,5 @@
-import { useId, useState } from 'react'
+import LibraryCombobox from '@/components/library/LibraryCombobox'
+import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import {
   createProvider,
@@ -20,7 +21,6 @@ export default function ProviderForm({
   onSaved: () => void
   onCancel: () => void
 }) {
-  const listId = useId()
   const [name, setName] = useState(provider?.name ?? '')
   const [url, setUrl] = useState(provider?.base_url ?? '')
   const [key, setKey] = useState('')
@@ -131,18 +131,14 @@ export default function ProviderForm({
         </div>
         <label className="text-sm sm:col-span-2">
           模型名称
-          <input
-            list={listId}
+          <LibraryCombobox
+            ariaLabel="模型名称"
             value={model}
-            onChange={e => change(() => setModel(e.target.value))}
+            onChange={value => change(() => setModel(value))}
+            options={[...discovered, ...models]}
+            disabled={action.isPending}
             placeholder="选择发现的模型，或手动输入模型 ID"
-            className={input}
           />
-          <datalist id={listId}>
-            {[...new Set([...discovered, ...models])].map(value => (
-              <option key={value} value={value} />
-            ))}
-          </datalist>
           <span className="text-muted mt-1 block text-xs">
             列表接口不可用时，仍可手动输入并测试。模型测试会发送一条简短请求。
           </span>

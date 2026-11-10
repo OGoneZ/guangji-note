@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { sendMessage } from 'webext-bridge/popup'
+import LibrarySelect from '~/components/LibrarySelect.vue'
 import BrandLogo from '~/components/BrandLogo.vue'
 import { type CollectionPreview, collectionDetailUrl, getTaskStatus, isModelConfigured, listLibraryCollections, previewLibraryCollection } from '~/logic/api'
 import { collectionPlatform } from '~/logic/platform'
@@ -188,10 +189,7 @@ onUnmounted(() => {
       </legend>
       <label class="flex items-center gap-2">
         收藏夹
-        <select v-model="collectionId" class="flex-1 border rounded p-1" aria-label="收藏夹">
-          <option value="">未分类</option>
-          <option v-for="folder in collections" :key="folder.id" :value="folder.id">{{ folder.name }}</option>
-        </select>
+        <LibrarySelect v-model="collectionId" class="flex-1" aria-label="收藏夹" :options="[{ value: '', label: '未分类' }, ...collections.map(folder => ({ value: folder.id, label: folder.name }))]" :disabled="!platform || submitting" />
       </label>
       <p v-if="collectionError" class="text-xs text-amber-800">
         暂时无法读取收藏夹。<button type="button" class="underline" @click="loadCollections">
