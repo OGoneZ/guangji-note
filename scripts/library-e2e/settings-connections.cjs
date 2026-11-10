@@ -17,7 +17,10 @@ const base = process.env.FRONTEND_URL || 'http://127.0.0.1:3015';
       const body = req.method() === 'GET' || path.endsWith('/transcriber/test') ? {} : req.postDataJSON();
       if (req.method() !== 'GET') writes.push({ path, body });
       let data = {};
-      if (path.endsWith('/providers/discover')) {
+      if (path.endsWith('/items/settings-origin')) data = { id: 'settings-origin', kind: 'video', title: '配置后返回原内容', platform: 'bilibili', author: '', created_at: '2026-11-10', tags: [], collections: [], source_url: 'https://example.invalid/video', archive_status: 'none', note_status: 'failed', transcript_status: 'none', progress: { anchor: {} }, personal_note: { content: '' } };
+      else if (path.endsWith('/jobs')) data = [{ id: 'failed-note', kind: 'note', status: 'failed', attempts: 1, max_attempts: 3, error_code: 'model_not_configured', error_message: '请配置模型服务' }];
+      else if (/\/(notes|assets|chapters|ask)$/.test(path)) data = [];
+      else if (path.endsWith('/providers/discover')) {
         if (discoverFails) return route.fulfill({ status: 400, json: { code: 'discovery_failed', msg: '列表接口不支持，仍可手动输入模型并测试调用。' } });
         data = { models: ['model-a', 'model-b'] };
       } else if (path.endsWith('/providers/test')) data = { tested: true, model: body.model_name };
@@ -59,6 +62,8 @@ const base = process.env.FRONTEND_URL || 'http://127.0.0.1:3015';
     await form.getByRole('button', { name: '测试模型', exact: true }).click();
     await form.getByRole('status').filter({ hasText: '调用成功' }).waitFor();
     assert.equal(writes.filter(x => x.path.endsWith('/settings/providers')).length, 0, 'probes never create saved providers');
+    await form.getByRole('button', { name: '加入模型列表' }).click();
+    assert.equal(await form.getByLabel('模型名称', { exact: false }).inputValue(), 'manual-chat', 'adding a model retains the choice for save-and-use');
     await form.getByRole('button', { name: '保存并使用' }).click();
     await page.getByRole('button', { name: '编辑服务' }).waitFor();
     assert.equal(ai.default_model_name, 'manual-chat');
@@ -92,6 +97,15 @@ const base = process.env.FRONTEND_URL || 'http://127.0.0.1:3015';
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'settings fit viewport');
     fs.mkdirSync('/tmp/guangji-ux-acceptance', { recursive: true });
     await page.screenshot({ path: `/tmp/guangji-ux-acceptance/settings-${process.env.UX_WIDTH || 1440}.png`, fullPage: true });
+    // Repair links retain the content origin through settings category changes.
+    await page.goto(base + '/items/settings-origin');
+    await page.getByRole('link', { name: '配置模型服务', exact: true }).click();
+    await page.getByRole('link', { name: '返回内容', exact: true }).waitFor();
+    assert.ok(page.url().endsWith('/settings#ai'));
+    await page.getByRole('navigation', { name: '设置分类' }).getByRole('link', { name: '语音转写', exact: true }).click();
+    await page.waitForFunction(() => location.hash === '#transcriber');
+    await page.getByRole('link', { name: '返回内容', exact: true }).click();
+    await page.waitForURL('**/items/settings-origin');
     assert.deepEqual(errors, []);
     console.log('PASS settings: discovery/manual fallback, test-before-save, default model, endpoint editing, ASR test/persistence, secrets, viewport');
   } finally { await browser.close(); }

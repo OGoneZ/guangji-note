@@ -50,3 +50,20 @@ BRAND_SCREENSHOTS="$PWD/doc/screenshots" node scripts/library-e2e/extension-coll
 ```
 
 第二条命令需要已构建扩展。图标母版与生成命令见 [品牌规范](../../branding/README.md)。
+
+
+## 设置与操作语义验收
+
+```sh
+node scripts/library-e2e/settings-connections.cjs
+UX_WIDTH=390 node scripts/library-e2e/settings-connections.cjs
+node scripts/library-e2e/action-clarity.cjs
+pnpm --dir guangji_extension build
+node scripts/library-e2e/extension-settings.cjs
+```
+
+- `settings-connections.cjs`：模型列表发现与手动兜底、测试不保存、默认模型、服务地址编辑、ASR 测试与刷新后保留、密钥不回显，以及从内容进入分类设置后返回。
+- `action-clarity.cjs`：1440/390px 的唯一保存/重试入口、AI 与手写内容区分、导出格式、低频操作菜单及删除取消。
+- `extension-settings.cjs`：加载生产扩展，连接临时 API，验证相同的模型与 ASR 流程、默认模型同步、切换分类保留草稿及窄屏布局。无需真实后端或密钥。
+
+验收截图保存在系统临时目录 `guangji-ux-acceptance`，不包含真实收藏数据。

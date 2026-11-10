@@ -1,6 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { addModel, addProvider, connectTest, deleteModel, getProviderById, getProviders, listAllModels, updateProvider } from '~/logic/api'
+import { computed, onMounted, ref, watch } from 'vue'
+import {
+  addModel,
+  addProvider,
+  deleteModel,
+  deleteProvider,
+  discoverProviderModels,
+  getProviderById,
+  getProviders,
+  listAllModels,
+  setDefaultModel,
+  testProviderModel,
+  updateProvider,
+} from '~/logic/api'
 import { settings } from '~/logic/storage'
 import type { Model, Provider, ProviderUpdatePayload } from '~/logic/types'
 
@@ -19,9 +31,99 @@ const detailReady = ref(false)
 const busy = ref(false)
 const loadError = ref('')
 const detailError = ref('')
-const message = ref<{ kind: 'ok' | 'err' | 'idle', text: string }>({ kind: 'idle', text: '' })
+const message = ref<{ kind: 'ok' | 'err' | 'idle', text: string }>({
+  kind: 'idle',
+  text: '',
+})
 let selection = 0
-const isBuiltIn = computed(() => editing.value?.type === 'built-in')
+const discovered = ref<string[]>([])
+const makeDefault = ref(true)
+const confirmDeleteService = ref(false)
+const canProbe = computed(() =>
+  Boolean(
+    editing.value.base_url?.trim()
+    && (editing.value.api_key?.trim() || editing.value.configured),
+  ),
+)
+watch(
+  () => [editing.value.base_url, editing.value.api_key, newModelName.value],
+  () => {
+    if (!busy.value)
+      message.value = { kind: 'idle', text: '' }
+  },
+)
+function probeDraft() {
+  return {
+    provider_id: selectedId.value || undefined,
+    base_url: editing.value.base_url || '',
+    api_key: editing.value.api_key || '',
+    model_name: newModelName.value.trim() || models.value[0]?.model_name || '',
+  }
+}
+async function discover() {
+  if (busy.value || !canProbe.value)
+    return
+  busy.value = true
+  message.value = { kind: 'idle', text: '正在获取模型…' }
+  try {
+    discovered.value = (await discoverProviderModels(probeDraft())).models
+    message.value = {
+      kind: 'ok',
+      text: discovered.value.length
+        ? `发现 ${discovered.value.length} 个模型，请选择或手动输入。`
+        : '未发现模型，请手动输入模型名称。',
+    }
+  }
+  catch (e) {
+    message.value = {
+      kind: 'err',
+      text: `${(e as Error).message} 可手动输入模型后测试。`,
+    }
+  }
+  finally {
+    busy.value = false
+  }
+}
+async function useModel(model: Model) {
+  if (busy.value)
+    return
+  busy.value = true
+  try {
+    await setDefaultModel(selectedId.value, model.model_name)
+    settings.value.providerId = selectedId.value
+    settings.value.modelName = model.model_name
+    message.value = { kind: 'ok', text: '已设为网页与此扩展的默认模型' }
+  }
+  catch (e) {
+    message.value = { kind: 'err', text: (e as Error).message }
+  }
+  finally {
+    busy.value = false
+  }
+}
+async function removeService() {
+  if (busy.value)
+    return
+  busy.value = true
+  try {
+    await deleteProvider(selectedId.value)
+    if (settings.value.providerId === selectedId.value) {
+      settings.value.providerId = ''
+      settings.value.modelName = ''
+    }
+    providers.value = providers.value.filter(p => p.id !== selectedId.value)
+    selectedId.value = ''
+    detailReady.value = false
+    confirmDeleteService.value = false
+    message.value = { kind: 'ok', text: '服务已删除，已有笔记保留' }
+  }
+  catch (e) {
+    message.value = { kind: 'err', text: (e as Error).message }
+  }
+  finally {
+    busy.value = false
+  }
+}
 
 async function refresh() {
   loading.value = true
@@ -31,9 +133,11 @@ async function refresh() {
     loaded.value = true
   }
   catch (e) {
-    loadError.value = `加载供应商失败：${(e as Error).message}`
+    loadError.value = `加载服务失败：${(e as Error).message}`
   }
-  finally { loading.value = false }
+  finally {
+    loading.value = false
+  }
 }
 
 async function select(id: string) {
@@ -41,6 +145,8 @@ async function select(id: string) {
     return
   const token = ++selection
   pendingRemoval.value = null
+  confirmDeleteService.value = false
+  discovered.value = []
   isCreating.value = false
   selectedId.value = id
   detailLoading.value = true
@@ -49,7 +155,10 @@ async function select(id: string) {
   modelsError.value = ''
   message.value = { kind: 'idle', text: '' }
   try {
-    const [provider, rows] = await Promise.all([getProviderById(id), listAllModels(id)])
+    const [provider, rows] = await Promise.all([
+      getProviderById(id),
+      listAllModels(id),
+    ])
     if (token !== selection)
       return
     editing.value = { ...provider, api_key: '' }
@@ -59,7 +168,7 @@ async function select(id: string) {
   }
   catch (e) {
     if (token === selection)
-      detailError.value = `读取供应商失败：${(e as Error).message}`
+      detailError.value = `读取服务失败：${(e as Error).message}`
   }
   finally {
     if (token === selection)
@@ -75,8 +184,17 @@ function startCreate() {
   detailReady.value = true
   detailError.value = ''
   message.value = { kind: 'idle', text: '' }
-  editing.value = { name: '', api_key: '', base_url: '', type: 'custom', enabled: 1, configured: false }
+  editing.value = {
+    name: '',
+    api_key: '',
+    base_url: '',
+    type: 'custom',
+    enabled: 1,
+    configured: false,
+  }
   models.value = []
+  newModelName.value = ''
+  discovered.value = []
   modelsError.value = ''
 }
 
@@ -97,15 +215,29 @@ async function refreshModels() {
 async function save() {
   if (busy.value || !detailReady.value)
     return
-  if (!editing.value.name?.trim()) {
-    message.value = { kind: 'err', text: '请输入供应商名称' }
+  if (!editing.value.base_url?.trim()) {
+    message.value = { kind: 'err', text: '请填写服务地址' }
     return
   }
   busy.value = true
   message.value = { kind: 'idle', text: '保存中…' }
   try {
     if (isCreating.value) {
-      const id = await addProvider({ name: editing.value.name.trim(), api_key: editing.value.api_key || '', base_url: editing.value.base_url || '', type: 'custom' })
+      const chosen = newModelName.value.trim()
+      const id = await addProvider({
+        name:
+          editing.value.name?.trim()
+          || new URL(editing.value.base_url!).hostname,
+        api_key: editing.value.api_key || '',
+        base_url: editing.value.base_url || '',
+        type: 'custom',
+        model_name: chosen,
+        set_default: Boolean(chosen && makeDefault.value),
+      })
+      if (id && chosen && makeDefault.value) {
+        settings.value.providerId = id
+        settings.value.modelName = chosen
+      }
       await refresh()
       busy.value = false
       if (id)
@@ -113,7 +245,15 @@ async function save() {
       message.value = { kind: 'ok', text: '已创建' }
     }
     else if (selectedId.value) {
-      const payload: ProviderUpdatePayload = { id: selectedId.value, name: editing.value.name.trim(), api_key: editing.value.api_key, base_url: editing.value.base_url, enabled: editing.value.enabled }
+      const payload: ProviderUpdatePayload = {
+        id: selectedId.value,
+        name:
+          editing.value.name?.trim()
+          || new URL(editing.value.base_url!).hostname,
+        api_key: editing.value.api_key,
+        base_url: editing.value.base_url,
+        enabled: editing.value.enabled,
+      }
       await updateProvider(payload)
       if (editing.value.api_key?.trim())
         editing.value.configured = true
@@ -122,8 +262,12 @@ async function save() {
       message.value = { kind: 'ok', text: '已保存' }
     }
   }
-  catch (e) { message.value = { kind: 'err', text: `保存失败：${(e as Error).message}` } }
-  finally { busy.value = false }
+  catch (e) {
+    message.value = { kind: 'err', text: `保存失败：${(e as Error).message}` }
+  }
+  finally {
+    busy.value = false
+  }
 }
 
 async function toggleEnabled(provider: Provider) {
@@ -138,21 +282,32 @@ async function toggleEnabled(provider: Provider) {
       editing.value.enabled = enabled
     await refresh()
   }
-  catch (e) { message.value = { kind: 'err', text: `切换启用失败：${(e as Error).message}` } }
-  finally { busy.value = false }
+  catch (e) {
+    message.value = {
+      kind: 'err',
+      text: `切换启用失败：${(e as Error).message}`,
+    }
+  }
+  finally {
+    busy.value = false
+  }
 }
 
 async function test() {
-  if (!selectedId.value || busy.value)
+  if (busy.value || !canProbe.value || !probeDraft().model_name)
     return
   busy.value = true
   message.value = { kind: 'idle', text: '测试中…' }
   try {
-    await connectTest(selectedId.value)
-    message.value = { kind: 'ok', text: '连接成功 ✓' }
+    await testProviderModel(probeDraft())
+    message.value = { kind: 'ok', text: '模型调用成功。草稿需保存后生效。' }
   }
-  catch (e) { message.value = { kind: 'err', text: `连接失败：${(e as Error).message}` } }
-  finally { busy.value = false }
+  catch (e) {
+    message.value = { kind: 'err', text: `连接失败：${(e as Error).message}` }
+  }
+  finally {
+    busy.value = false
+  }
 }
 
 async function addNewModel() {
@@ -165,8 +320,15 @@ async function addNewModel() {
     message.value = { kind: 'ok', text: '模型已添加' }
     await refreshModels()
   }
-  catch (e) { message.value = { kind: 'err', text: `添加模型失败：${(e as Error).message}` } }
-  finally { busy.value = false }
+  catch (e) {
+    message.value = {
+      kind: 'err',
+      text: `添加模型失败：${(e as Error).message}`,
+    }
+  }
+  finally {
+    busy.value = false
+  }
 }
 
 async function removeModel(model: Model) {
@@ -176,14 +338,28 @@ async function removeModel(model: Model) {
   try {
     await deleteModel(model.id)
     pendingRemoval.value = null
-    if (settings.value.providerId === selectedId.value && settings.value.modelName === model.model_name)
+    if (
+      settings.value.providerId === selectedId.value
+      && settings.value.modelName === model.model_name
+    ) {
       settings.value.modelName = ''
+    }
     models.value = models.value.filter(row => row.id !== model.id)
-    message.value = { kind: 'ok', text: '模型已删除；使用该模型的默认选项需要重新选择。' }
+    message.value = {
+      kind: 'ok',
+      text: '模型已删除；使用该模型的默认选项需要重新选择。',
+    }
     await refreshModels()
   }
-  catch (e) { message.value = { kind: 'err', text: `删除模型失败：${(e as Error).message}` } }
-  finally { busy.value = false }
+  catch (e) {
+    message.value = {
+      kind: 'err',
+      text: `删除模型失败：${(e as Error).message}`,
+    }
+  }
+  finally {
+    busy.value = false
+  }
 }
 
 onMounted(refresh)
@@ -192,23 +368,33 @@ onMounted(refresh)
 <template>
   <div class="p-6">
     <div v-if="loadError" role="alert" class="mb-4 text-sm text-red-600">
-      {{ loadError }} <button class="btn-secondary" :disabled="loading" @click="refresh">
+      {{ loadError }}
+      <button class="btn-secondary" :disabled="loading" @click="refresh">
         重试读取
       </button>
     </div>
     <p v-if="loading" role="status" class="mb-4 text-sm text-gray-500">
-      读取供应商…
+      读取服务…
     </p>
-    <p v-if="message.text" :role="message.kind === 'err' ? 'alert' : 'status'" class="mb-4 text-sm" :class="message.kind === 'err' ? 'text-red-600' : 'text-gray-600'">
+    <p
+      v-if="message.text"
+      :role="message.kind === 'err' ? 'alert' : 'status'"
+      class="mb-4 text-sm"
+      :class="message.kind === 'err' ? 'text-red-600' : 'text-gray-600'"
+    >
       {{ message.text }}
     </p>
-    <div class="flex gap-6">
-      <aside class="w-64 shrink-0 flex flex-col gap-2">
+    <div class="flex flex-col lg:flex-row gap-6">
+      <aside class="w-full lg:w-64 shrink-0 flex flex-col gap-2">
         <div class="flex justify-between items-center">
           <h1 class="text-xl font-bold">
-            模型供应商
+            模型服务
           </h1>
-          <button class="btn-secondary" :disabled="!loaded || loading || busy" @click="startCreate">
+          <button
+            class="btn-secondary"
+            :disabled="!loaded || loading || busy"
+            @click="startCreate"
+          >
             新增
           </button>
         </div>
@@ -219,14 +405,19 @@ onMounted(refresh)
             class="flex items-center justify-between gap-2 px-3 py-2 border-b last:border-b-0 cursor-pointer hover:bg-gray-50"
             :class="{ 'bg-brand-soft': p.id === selectedId }"
           >
-            <button type="button" class="flex items-center gap-2 min-w-0 flex-1 text-left" :disabled="busy" :aria-pressed="p.id === selectedId" @click="select(p.id)">
+            <button
+              type="button"
+              class="flex items-center gap-2 min-w-0 flex-1 text-left"
+              :disabled="busy"
+              :aria-pressed="p.id === selectedId"
+              @click="select(p.id)"
+            >
               <div class="truncate">
                 {{ p.name }}
               </div>
-              <span
-                class="tag"
-                :class="p.type === 'built-in' ? 'bg-purple-100 text-purple-700' : 'bg-gray-100 text-gray-600'"
-              >{{ p.type === 'built-in' ? '内置' : '自定义' }}</span>
+              <span class="tag text-gray-600">{{
+                p.configured ? "已配置" : "配置未完成"
+              }}</span>
             </button>
             <button
               class="text-xs"
@@ -235,57 +426,124 @@ onMounted(refresh)
               :title="p.enabled === 1 ? '已启用，点击禁用' : '已禁用，点击启用'"
               @click.stop="toggleEnabled(p)"
             >
-              {{ p.enabled === 1 ? '✓ 启用' : '○ 禁用' }}
+              {{ p.enabled === 1 ? "✓ 启用" : "○ 禁用" }}
             </button>
           </div>
         </div>
       </aside>
 
-      <main class="flex-1 max-w-2xl">
-        <div v-if="!selectedId && !isCreating" class="text-gray-400 text-sm pt-12 text-center">
-          左侧选一个供应商查看 / 编辑，或点「新增」添加新供应商
+      <main class="min-w-0 flex-1 max-w-2xl">
+        <div
+          v-if="!selectedId && !isCreating"
+          class="text-gray-400 text-sm pt-12 text-center"
+        >
+          左侧选一个服务查看 / 编辑，或点「新增」添加新服务
         </div>
-        <p v-else-if="detailLoading" role="status" class="text-sm text-gray-500">
-          读取供应商详情…
+        <p
+          v-else-if="detailLoading"
+          role="status"
+          class="text-sm text-gray-500"
+        >
+          读取服务详情…
         </p>
         <div v-else-if="detailError" role="alert" class="text-sm text-red-600">
-          {{ detailError }} <button class="btn-secondary" @click="select(selectedId)">
+          {{ detailError }}
+          <button class="btn-secondary" @click="select(selectedId)">
             重新读取
           </button>
         </div>
-        <fieldset v-else-if="detailReady" :disabled="busy" class="flex flex-col gap-4 min-w-0">
+        <fieldset
+          v-else-if="detailReady"
+          :disabled="busy"
+          class="flex flex-col gap-4 min-w-0"
+        >
           <h2 class="text-lg font-semibold">
-            {{ isCreating ? '新增供应商' : '编辑供应商' }}
+            {{ isCreating ? "新增服务" : "编辑服务" }}
           </h2>
 
           <section class="section-card">
+            <p class="text-xs text-gray-500">
+              自定义服务，支持 OpenAI 兼容接口。与网页共用服务配置，名称可留空。
+            </p>
             <label class="flex items-center gap-3 text-sm">
-              <span class="w-20 text-right text-gray-600">名称</span>
-              <input v-model="editing.name" class="input flex-1" :disabled="isBuiltIn">
+              <span class="w-20 text-right text-gray-600">名称（可选）</span>
+              <input v-model="editing.name" class="input flex-1">
             </label>
             <label class="flex items-center gap-3 text-sm">
               <span class="w-20 text-right text-gray-600">API Key</span>
-              <input v-model="editing.api_key" class="input flex-1" type="password" autocomplete="new-password" :placeholder="editing.configured ? '已配置，留空保持不变' : '尚未配置'">
+              <input
+                v-model="editing.api_key"
+                class="input flex-1"
+                type="password"
+                autocomplete="new-password"
+                :placeholder="
+                  editing.configured ? '已配置，留空保持不变' : '尚未配置'
+                "
+              >
             </label>
             <label class="flex items-center gap-3 text-sm">
-              <span class="w-20 text-right text-gray-600">API 地址</span>
+              <span class="w-20 text-right text-gray-600">Endpoint</span>
               <input v-model="editing.base_url" class="input flex-1">
             </label>
-            <label v-if="!isCreating" class="flex items-center gap-3 text-sm">
-              <span class="w-20 text-right text-gray-600">类型</span>
-              <input :value="editing.type" class="input flex-1" disabled>
-            </label>
+            <p class="text-xs text-gray-500">
+              填写 API 基础地址，如 https://api.example.com/v1。
+            </p>
+            <datalist id="discovered-models">
+              <option v-for="model in discovered" :key="model" :value="model" />
+            </datalist>
+            <label v-if="isCreating" class="text-sm">模型名称<input
+              v-model="newModelName"
+              class="input w-full mt-1"
+              list="discovered-models"
+              placeholder="选择模型或手动输入模型 ID"
+            ></label>
+            <label v-if="isCreating" class="flex gap-2 text-sm"><input
+              v-model="makeDefault"
+              type="checkbox"
+            >保存后用于网页与此扩展的 AI 笔记和问答</label>
+            <p class="text-xs text-gray-500">
+              获取列表失败不影响手动配置。测试模型会发送一条简短请求，不保存设置。
+            </p>
 
-            <div class="flex items-center gap-2 pt-2">
-              <button class="btn-primary" @click="save">
-                {{ isCreating ? '创建' : '保存' }}
+            <div class="flex flex-wrap items-center gap-2 pt-2">
+              <button
+                class="btn-secondary"
+                :disabled="!canProbe"
+                @click="discover"
+              >
+                获取模型列表
               </button>
-              <button v-if="!isCreating" class="btn-secondary" @click="test">
-                测试连接
+              <button class="btn-primary" @click="save">
+                {{ isCreating ? "创建" : "保存" }}
+              </button>
+              <button
+                class="btn-secondary"
+                :disabled="!canProbe || !probeDraft().model_name"
+                @click="test"
+              >
+                测试模型
               </button>
             </div>
           </section>
 
+          <div v-if="!isCreating">
+            <button class="btn-secondary" @click="confirmDeleteService = true">
+              删除服务
+            </button>
+            <div v-if="confirmDeleteService" role="alert" class="mt-2 text-sm">
+              删除服务及模型配置？已有笔记会保留。<button
+                class="btn-danger ml-2"
+                @click="removeService"
+              >
+                确认删除服务
+              </button><button
+                class="btn-secondary ml-2"
+                @click="confirmDeleteService = false"
+              >
+                取消
+              </button>
+            </div>
+          </div>
           <section v-if="!isCreating" class="section-card">
             <h3 class="font-semibold">
               模型列表
@@ -297,13 +555,26 @@ onMounted(refresh)
               </button>
             </p>
             <div class="flex gap-2">
-              <input v-model="newModelName" class="input flex-1" placeholder="例如 gpt-4o-mini">
+              <input
+                v-model="newModelName"
+                list="discovered-models"
+                class="input min-w-0 flex-1"
+                placeholder="例如 gpt-4o-mini"
+              >
               <button class="btn-secondary" @click="addNewModel">
                 添加模型
               </button>
             </div>
-            <div v-if="pendingRemoval" role="group" aria-label="确认删除模型" class="rounded border p-3 text-sm">
-              <p>确认删除模型 {{ pendingRemoval.model_name }}？使用它的默认选项需要重新选择。</p>
+            <div
+              v-if="pendingRemoval"
+              role="group"
+              aria-label="确认删除模型"
+              class="rounded border p-3 text-sm"
+            >
+              <p>
+                确认删除模型
+                {{ pendingRemoval.model_name }}？使用它的默认选项需要重新选择。
+              </p>
               <div class="mt-2 flex gap-2">
                 <button class="btn-danger" @click="removeModel(pendingRemoval)">
                   确认删除模型
@@ -314,14 +585,30 @@ onMounted(refresh)
               </div>
             </div>
             <ul class="flex flex-col gap-1">
-              <li v-for="m in models" :key="m.model_name" class="flex justify-between items-center px-2 py-1 rounded hover:bg-gray-50">
-                <span class="text-sm">{{ m.model_name }}</span>
-                <button class="text-xs text-red-500 hover:text-red-700" :disabled="m.id === null" :title="m.id === null ? '请升级后端以管理模型' : '删除模型'" @click="pendingRemoval = m">
+              <li
+                v-for="m in models"
+                :key="m.model_name"
+                class="flex justify-between items-center px-2 py-1 rounded hover:bg-gray-50"
+              >
+                <span class="text-sm break-all">{{ m.model_name }}</span>
+                <button
+                  class="btn-secondary ml-auto mr-2"
+                  :disabled="editing.enabled !== 1 || !editing.configured"
+                  @click="useModel(m)"
+                >
+                  设为默认
+                </button>
+                <button
+                  class="text-xs text-red-500 hover:text-red-700"
+                  :disabled="m.id === null"
+                  :title="m.id === null ? '请升级后端以管理模型' : '删除模型'"
+                  @click="pendingRemoval = m"
+                >
                   删除
                 </button>
               </li>
               <li v-if="models.length === 0" class="text-xs text-gray-400">
-                该供应商下还没有模型
+                该服务下还没有模型
               </li>
             </ul>
           </section>

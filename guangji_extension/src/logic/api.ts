@@ -3,7 +3,9 @@ import type {
   Model,
   Provider,
   ProviderCreatePayload,
+  ProviderProbe,
   ProviderUpdatePayload,
+  RemoteAsrConfig,
   TaskStatusResponse,
   TranscriberConfig,
   TranscriberModelsStatus,
@@ -24,11 +26,13 @@ function backendUrl(): string {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${backendUrl()}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
+    headers: { ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...(init?.headers || {}) },
   })
-  if (!res.ok)
-    throw new Error(`HTTP ${res.status}: ${await res.text()}`)
+  if (!res.ok) {
+    const error = await res.json().catch(() => null) as { msg?: string } | null
+    throw new Error(error?.msg || `请求失败（HTTP ${res.status}），请稍后重试`)
+  }
   const body = (await res.json()) as ApiEnvelope<T> | T
   // 后端 ResponseWrapper 包了 {code, msg, data}；非 0 视为业务错
   if (body && typeof body === 'object' && 'code' in body) {
@@ -58,11 +62,12 @@ interface AiTranscriber {
   available_types: { value: string, label: string }[]
   whisper_model_sizes?: string[]
   mlx_whisper_available?: boolean
+  remote?: RemoteAsrConfig
 }
 
 export async function getProviders(): Promise<Provider[]> {
   const data = await request<{ providers: AiProvider[] }>('/api/settings/ai')
-  return (data.providers ?? []).map(provider => ({
+  return (data.providers ?? []).filter(provider => provider.type !== 'built-in' || provider.configured || provider.models?.length).map(provider => ({
     id: provider.id,
     name: provider.name,
     logo: provider.logo ?? provider.name,
@@ -105,7 +110,8 @@ export async function addProvider(payload: ProviderCreatePayload): Promise<strin
       type: payload.type,
       base_url: payload.base_url,
       api_key: payload.api_key ?? '',
-      model_name: '',
+      model_name: payload.model_name ?? '',
+      set_default: payload.set_default ?? false,
     }),
   })
   return created?.id ?? null
@@ -174,15 +180,17 @@ export async function getTranscriberConfig(): Promise<TranscriberConfig> {
     available_types: (transcriber.available_types ?? []) as TranscriberConfig['available_types'],
     whisper_model_sizes: (transcriber.whisper_model_sizes ?? []) as WhisperModelSize[],
     mlx_whisper_available: Boolean(transcriber.mlx_whisper_available),
+    remote: transcriber.remote,
   }
 }
 
-export async function setTranscriberConfig(transcriberType: TranscriberType, whisperModelSize?: WhisperModelSize): Promise<TranscriberConfig> {
+export async function setTranscriberConfig(transcriberType: TranscriberType, whisperModelSize?: WhisperModelSize, remote?: RemoteAsrConfig): Promise<TranscriberConfig> {
   await request('/api/settings/transcriber', {
     method: 'PUT',
     body: JSON.stringify({
       transcriber_type: transcriberType,
       whisper_model_size: whisperModelSize ?? null,
+      remote,
     }),
   })
   return getTranscriberConfig()
@@ -333,4 +341,22 @@ export function resolveImageUrl(url: string | undefined | null): string {
   if (/(?:hdslb|byteimg|kpcdn|akamaized|ytimg)\.com/i.test(url))
     return `${base}/api/image_proxy?url=${encodeURIComponent(url)}`
   return url
+}
+
+// These are the same draft-only probes used by the Web settings.
+export function discoverProviderModels(draft: ProviderProbe): Promise<{ models: string[] }> {
+  return request('/api/settings/providers/discover', { method: 'POST', body: JSON.stringify(draft), signal: AbortSignal.timeout(25000) })
+}
+export function testProviderModel(draft: ProviderProbe): Promise<{ tested: boolean, model: string }> {
+  return request('/api/settings/providers/test', { method: 'POST', body: JSON.stringify(draft), signal: AbortSignal.timeout(25000) })
+}
+export async function testRemoteAsr(config: RemoteAsrConfig, audio: File): Promise<{ text: string, timestamps_available: boolean }> {
+  const data = new FormData()
+  data.append('config', JSON.stringify(config))
+  data.append('audio', audio)
+  return request('/api/settings/transcriber/test', { method: 'POST', body: data, signal: AbortSignal.timeout(65000) })
+}
+export const deleteProvider = (id: string): Promise<void> => request(`/api/settings/providers/${id}`, { method: 'DELETE' })
+export function setDefaultModel(providerId: string, modelName: string): Promise<void> {
+  return request('/api/settings/ai', { method: 'PATCH', body: JSON.stringify({ default_provider_id: providerId, default_model_name: modelName }) })
 }

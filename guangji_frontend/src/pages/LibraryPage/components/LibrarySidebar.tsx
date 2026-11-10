@@ -198,7 +198,7 @@ export default function LibrarySidebar({
           className="lib-focus lib-tap flex min-h-[40px] w-full items-center gap-3 rounded-lg px-3 text-[12px] text-[#5f6b62] hover:bg-[#e2e8df]"
         >
           <Settings className="h-4 w-4" aria-hidden="true" />
-          设置与存储
+          设置
         </button>
       </div>
     </aside>

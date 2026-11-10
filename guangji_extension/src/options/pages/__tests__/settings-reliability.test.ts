@@ -16,6 +16,11 @@ const api = vi.hoisted(() => ({
   addModel: vi.fn(),
   deleteModel: vi.fn(),
   connectTest: vi.fn(),
+  discoverProviderModels: vi.fn(),
+  testProviderModel: vi.fn(),
+  testRemoteAsr: vi.fn(),
+  deleteProvider: vi.fn(),
+  setDefaultModel: vi.fn(),
   getDownloaderCookie: vi.fn(),
   setDownloaderCookie: vi.fn(),
   clearDownloaderCookie: vi.fn(),
@@ -101,7 +106,7 @@ describe('settings failure and recovery', () => {
     api.getProviders.mockRejectedValueOnce(new Error('offline'))
     const wrapper = render(Providers)
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toContain('加载供应商失败')
+    expect(wrapper.get('[role="alert"]').text()).toContain('加载服务失败')
     expect(button(wrapper, '新增').attributes('disabled')).toBeDefined()
     await button(wrapper, '重试读取').trigger('click')
     await flushPromises()
@@ -186,5 +191,45 @@ describe('settings failure and recovery', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('已下载')
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('custom connection workflows', () => {
+  it('discovers draft models, permits manual fallback, and tests without saving', async () => {
+    const wrapper = render(Providers)
+    await flushPromises()
+    await button(wrapper, '新增').trigger('click')
+    const inputs = wrapper.findAll('input')
+    await inputs[1].setValue('draft-secret')
+    await inputs[2].setValue('https://custom.example/v1')
+    api.discoverProviderModels.mockRejectedValueOnce(new Error('unsupported models endpoint'))
+    await button(wrapper, '获取模型列表').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('可手动输入模型后测试')
+    await wrapper.get('input[placeholder="选择模型或手动输入模型 ID"]').setValue('manual-chat')
+    api.testProviderModel.mockResolvedValue({ tested: true, model: 'manual-chat' })
+    await button(wrapper, '测试模型').trigger('click')
+    await flushPromises()
+    expect(api.testProviderModel).toHaveBeenCalledWith(expect.objectContaining({ base_url: 'https://custom.example/v1', api_key: 'draft-secret', model_name: 'manual-chat' }))
+    expect(api.addProvider).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('模型调用成功')
+    api.addProvider.mockResolvedValue('new-service')
+    await button(wrapper, '创建').trigger('click')
+    await flushPromises()
+    expect(api.addProvider).toHaveBeenCalledWith(expect.objectContaining({ name: 'custom.example', model_name: 'manual-chat', set_default: true }))
+  })
+  it('loads and saves complete remote ASR configuration without echoing the key', async () => {
+    const remote = { url: 'https://asr.example/transcribe', protocol: 'openai', model: 'whisper-1', api_key_configured: true, language: 'zh', timeout: 120, timestamps: true, diarization: false, trust_env: false, chunk_seconds: 90, max_upload_bytes: 8388608 }
+    const config = { transcriber_type: 'remote-asr', whisper_model_size: 'tiny', available_types: [{ value: 'remote-asr', label: 'ASR' }], whisper_model_sizes: [], remote }
+    api.getTranscriberConfig.mockResolvedValue(config)
+    api.setTranscriberConfig.mockResolvedValue(config)
+    const wrapper = render(Transcriber)
+    await flushPromises()
+    expect((wrapper.get('input[type="password"]').element as HTMLInputElement).value).toBe('')
+    await wrapper.get('input[type="url"]').setValue('https://changed.example/transcribe')
+    await button(wrapper, '保存转写配置').trigger('click')
+    await flushPromises()
+    expect(api.setTranscriberConfig).toHaveBeenCalledWith('remote-asr', undefined, expect.objectContaining({ url: 'https://changed.example/transcribe', api_key: '', model: 'whisper-1', chunk_seconds: 90 }))
+    expect(wrapper.text()).toContain('后续任务使用新配置')
   })
 })

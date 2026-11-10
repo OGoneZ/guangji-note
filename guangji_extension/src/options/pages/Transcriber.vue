@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import RemoteAsrFields from './RemoteAsrFields.vue'
 import {
   downloadTranscriberModel,
   getTranscriberConfig,
@@ -7,6 +8,7 @@ import {
   setTranscriberConfig,
 } from '~/logic/api'
 import type {
+  RemoteAsrConfig,
   TranscriberConfig,
   TranscriberModelsStatus,
   TranscriberType,
@@ -15,6 +17,8 @@ import type {
 } from '~/logic/types'
 
 const config = ref<TranscriberConfig | null>(null)
+const remoteTesting = ref(false)
+const remote = ref<RemoteAsrConfig>({ url: '', api_key: '', protocol: 'custom', model: '', language: '', timeout: 1800, timestamps: false, diarization: false, trust_env: true, chunk_seconds: 60, max_upload_bytes: 8388608 })
 const status = ref<TranscriberModelsStatus | null>(null)
 
 const selType = ref<TranscriberType>('fast-whisper')
@@ -48,13 +52,14 @@ async function refresh() {
   try {
     const cfg = await getTranscriberConfig()
     config.value = cfg
+    remote.value = { ...remote.value, ...cfg.remote, api_key: '' }
     selType.value = cfg.transcriber_type
     if (cfg.whisper_model_size)
       selSize.value = cfg.whisper_model_size
   }
   catch (e) { configError.value = `读取配置失败：${(e as Error).message}` }
   finally { loading.value = false }
-  if (config.value)
+  if (config.value && isWhisperLike.value)
     await refreshModels()
 }
 
@@ -64,9 +69,10 @@ async function save() {
   saving.value = true
   message.value = { kind: 'idle', text: '保存中…' }
   try {
-    const cfg = await setTranscriberConfig(selType.value, isWhisperLike.value ? selSize.value : undefined)
+    const cfg = await setTranscriberConfig(selType.value, isWhisperLike.value ? selSize.value : undefined, selType.value === 'remote-asr' ? remote.value : undefined)
     config.value = cfg
-    message.value = { kind: 'ok', text: '已保存。下一次生成笔记会用新配置。' }
+    remote.value = { ...remote.value, ...cfg.remote, api_key: '', clear_api_key: false }
+    message.value = { kind: 'ok', text: '转写配置已保存，后续任务使用新配置。' }
   }
   catch (e) {
     message.value = { kind: 'err', text: `保存失败：${(e as Error).message}` }
@@ -107,10 +113,10 @@ onUnmounted(() => {
 <template>
   <div class="p-6 max-w-3xl">
     <h1 class="text-xl font-bold mb-1">
-      音频转写配置
+      语音转写
     </h1>
     <p class="text-xs text-gray-500 mb-4">
-      选择把视频音频转成文字的引擎。在线引擎（Groq / 必剪 / 快手）走第三方 API，本地 Whisper 需要先下载模型。
+      优先使用平台字幕，没有字幕时使用此处配置。自定义服务无需下载本地模型。
     </p>
 
     <div v-if="configError" role="alert" class="mb-3 text-sm text-red-600">
@@ -125,20 +131,22 @@ onUnmounted(() => {
       加载中…
     </div>
 
-    <fieldset v-else-if="config" :disabled="saving || !!configError" class="min-w-0">
+    <fieldset v-else-if="config" :disabled="saving || remoteTesting || !!configError" class="min-w-0">
       <section class="section-card">
         <h2 class="font-semibold">
           引擎
         </h2>
         <select v-model="selType" class="input">
           <option v-for="opt in config.available_types" :key="opt.value" :value="opt.value">
-            {{ opt.label }}
+            {{ opt.value === 'remote-asr' ? '自定义语音服务' : opt.label }}
           </option>
         </select>
         <p v-if="selType === 'mlx-whisper' && !config.mlx_whisper_available" class="text-xs text-red-600">
           ⚠ 当前后端没有装 mlx_whisper 包（仅 macOS 可用）。如果不是 Mac，请改用 fast-whisper / Groq / 必剪 / 快手。
         </p>
       </section>
+
+      <RemoteAsrFields v-if="selType === 'remote-asr'" v-model="remote" @testing="remoteTesting = $event" />
 
       <section v-if="isWhisperLike" class="section-card">
         <h2 class="font-semibold">
@@ -200,7 +208,7 @@ onUnmounted(() => {
 
       <section class="flex items-center gap-3">
         <button class="btn-primary" :disabled="saving" @click="save">
-          {{ saving ? '保存中…' : '保存配置' }}
+          {{ saving ? '保存中…' : '保存转写配置' }}
         </button>
         <button class="btn-secondary" @click="refresh">
           刷新

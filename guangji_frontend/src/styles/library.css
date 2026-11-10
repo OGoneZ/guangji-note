@@ -244,3 +244,9 @@
     }
   }
 }
+
+/* Account for the sticky header and wrapped mobile category navigation. */
+.settings-sections > section { scroll-margin-top: 170px; }
+@media (min-width: 768px) {
+  .settings-sections > section { scroll-margin-top: 76px; }
+}

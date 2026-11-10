@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { clearDownloaderCookie, deleteModel, getDownloaderCookie, getProviders, isModelConfigured, listAllModels, updateProvider } from '../api'
+import { clearDownloaderCookie, deleteModel, discoverProviderModels, getDownloaderCookie, getProviders, getTranscriberConfig, isModelConfigured, listAllModels, setTranscriberConfig, testProviderModel, testRemoteAsr, updateProvider } from '../api'
 
 vi.mock('../storage', () => ({ settings: { value: { backendUrl: 'http://fixture.invalid' } } }))
 const fetchMock = vi.fn()
@@ -45,5 +45,31 @@ describe('settings API contract', () => {
     expect(await isModelConfigured('alpha', 'gpt-4o')).toBe(false)
     respond({ providers: [{ ...provider, configured: false }] })
     expect(await isModelConfigured('alpha', 'gpt-4o')).toBe(false)
+  })
+})
+
+describe('shared connection endpoints', () => {
+  it('uses Web draft discovery and inference endpoints', async () => {
+    respond({ models: ['model'] })
+    const draft = { base_url: 'https://example.invalid/v1', api_key: 'draft-key', model_name: 'model' }
+    await discoverProviderModels(draft)
+    expect(fetchMock.mock.lastCall![0]).toContain('/settings/providers/discover')
+    expect(JSON.parse(fetchMock.mock.lastCall![1].body)).toEqual(draft)
+    respond({ tested: true, model: 'model' })
+    await testProviderModel(draft)
+    expect(fetchMock.mock.lastCall![0]).toContain('/settings/providers/test')
+  })
+  it('preserves remote settings and sends multipart tests without a JSON content type', async () => {
+    const remote = { url: 'https://asr.example/transcribe', protocol: 'openai' as const, model: 'whisper-1', language: 'zh', timeout: 120, timestamps: true, diarization: false, trust_env: false, chunk_seconds: 60, max_upload_bytes: 8388608 }
+    respond({ transcriber: { type: 'remote-asr', available_types: [], remote } })
+    expect((await getTranscriberConfig()).remote).toEqual(remote)
+    await setTranscriberConfig('remote-asr', undefined, remote)
+    const saveCall = fetchMock.mock.calls.find(call => call[1]?.method === 'PUT')!
+    expect(JSON.parse(saveCall[1].body).remote).toEqual(remote)
+    respond({ text: '你好', timestamps_available: true })
+    await testRemoteAsr(remote, new File(['sound'], 'test.wav', { type: 'audio/wav' }))
+    expect(fetchMock.mock.lastCall![1].body).toBeInstanceOf(FormData)
+    expect(fetchMock.mock.lastCall![1].headers['Content-Type']).toBeUndefined()
+    expect(fetchMock.mock.lastCall![0]).toContain('/settings/transcriber/test')
   })
 })

@@ -34,7 +34,7 @@ async function refresh() {
     }
     await refreshModels(settings.value.providerId)
     if (token === providerRequest)
-      status.value = { kind: 'ok', text: `已加载 ${providers.value.length} 个可用供应商` }
+      status.value = { kind: 'ok', text: `已加载 ${providers.value.length} 个可用模型服务` }
   }
   catch (e) {
     if (token === providerRequest)
@@ -98,7 +98,7 @@ watch(() => settings.value?.backendUrl, () => {
   loading.value = false
   providers.value = []
   models.value = []
-  status.value = { kind: 'idle', text: '地址已更改，请刷新供应商与模型。' }
+  status.value = { kind: 'idle', text: '地址已更改，请刷新模型服务与模型。' }
 })
 onMounted(async () => {
   await settingsReady
@@ -111,7 +111,7 @@ onMounted(async () => {
 <template>
   <div class="p-6 max-w-2xl">
     <h1 class="text-xl font-bold mb-4">
-      通用
+      连接与收藏偏好
     </h1>
 
     <section class="section-card">
@@ -149,13 +149,16 @@ onMounted(async () => {
     </section>
 
     <section class="section-card">
+      <p class="text-xs text-gray-500">
+        模型服务与语音转写配置和网页共用；以下默认选项仅用于此扩展，即时保存。
+      </p>
       <h2 class="font-semibold">
-        默认供应商与模型
+        默认模型服务与模型
       </h2>
       <label class="flex flex-col gap-1 text-sm">
-        <span class="text-gray-600">供应商</span>
+        <span class="text-gray-600">模型服务</span>
         <select v-model="settings.providerId" class="input" :disabled="!loaded || loading">
-          <option value="">— 选择供应商 —</option>
+          <option value="">— 选择模型服务 —</option>
           <option v-for="p in providers" :key="p.id" :value="p.id">
             {{ p.name }} <span v-if="p.type === 'built-in'">(内置)</span>
           </option>
@@ -168,7 +171,7 @@ onMounted(async () => {
           <option v-for="m in models" :key="m.model_name" :value="m.model_name">{{ m.model_name }}</option>
         </select>
         <span v-if="modelsReady && settings.providerId && models.length === 0" class="text-xs text-amber-700">
-          该供应商还没添加可用模型，去「模型供应商」页编辑
+          该模型服务还没添加可用模型，去「模型模型服务」页编辑
         </span>
       </label>
       <p v-if="modelsLoading" role="status" class="text-xs text-gray-500">
@@ -197,7 +200,7 @@ onMounted(async () => {
           type="checkbox" :checked="canNote && (settings.noteOnCollect ?? true)" :disabled="!canNote"
           @change="settings.noteOnCollect = ($event.target as HTMLInputElement).checked"
         >
-        已选择模型时同时生成笔记
+        已选择模型时同时生成 AI 笔记
       </label>
       <div class="grid grid-cols-2 gap-3 text-sm">
         <label class="flex flex-col gap-1">

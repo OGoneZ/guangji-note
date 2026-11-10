@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Archive, FolderPlus, Link2, Sparkles, Tag } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import {
   Dialog,
   DialogContent,
@@ -46,6 +46,7 @@ export default function CollectDialog({
   onCollected,
 }: CollectDialogProps) {
   const queryClient = useQueryClient()
+  const location = useLocation()
   const preferences = useQuery({ queryKey: ['library', 'preferences'], queryFn: getPreferences })
   const aiQuery = useQuery({
     queryKey: ['settings', 'ai'],
@@ -503,7 +504,8 @@ export default function CollectDialog({
                   )}
                   {!hasAi && !aiQuery.isPending && !aiQuery.isError && (
                     <Link
-                      to="/settings"
+                      to="/settings#ai"
+                      state={{ from: location.pathname + location.search }}
                       className="lib-focus text-accent mt-1 inline-block text-[10px] underline"
                     >
                       配置模型服务

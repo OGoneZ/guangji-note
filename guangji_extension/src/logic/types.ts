@@ -163,6 +163,8 @@ export interface ProviderCreatePayload {
   base_url: string
   type: string
   logo?: string
+  model_name?: string
+  set_default?: boolean
 }
 
 export type TranscriberType = 'fast-whisper' | 'bcut' | 'kuaishou' | 'groq' | 'mlx-whisper' | 'remote-asr'
@@ -179,6 +181,7 @@ export interface TranscriberConfig {
   available_types: TranscriberOption[]
   whisper_model_sizes: WhisperModelSize[]
   mlx_whisper_available: boolean
+  remote?: RemoteAsrConfig
 }
 
 export interface WhisperModelStatus {
@@ -200,4 +203,26 @@ export interface DeployStatus {
   cuda: { available: boolean, version: string | null, gpu_name: string | null }
   whisper: { model_size: string, transcriber_type: string }
   ffmpeg: { available: boolean }
+}
+
+export interface RemoteAsrConfig {
+  url: string
+  api_key?: string
+  api_key_configured?: boolean
+  clear_api_key?: boolean
+  protocol: 'custom' | 'openai'
+  model: string
+  language: string
+  timeout: number
+  timestamps: boolean
+  diarization: boolean
+  trust_env: boolean
+  chunk_seconds: number
+  max_upload_bytes: number
+}
+export interface ProviderProbe {
+  provider_id?: string
+  base_url: string
+  api_key: string
+  model_name?: string
 }

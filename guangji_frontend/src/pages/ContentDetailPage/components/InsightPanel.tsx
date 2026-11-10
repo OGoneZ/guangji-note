@@ -15,6 +15,7 @@ import {
 import toast from 'react-hot-toast'
 import LibrarySelect from '@/components/library/LibrarySelect'
 import ReadError from '@/components/library/ReadError'
+import ConfigureServiceLink from '@/components/library/ConfigureServiceLink'
 import Markdown from '@/components/Markdown'
 import { BLOCK_SCHEME, SEEK_SCHEME, linkifyCitations } from '@/lib/markdown'
 import type { ContentItemDetail } from '@/types/library'
@@ -312,6 +313,13 @@ export default function InsightPanel({
       >
         {tab === 'note' && (
           <div>
+            {noteMutation.isError && (
+              <div role="alert" className="text-warn mb-3 text-sm">
+                {(noteMutation.error as { msg?: string }).msg || '生成失败，请检查模型配置。'}
+                <br />
+                <ConfigureServiceLink />
+              </div>
+            )}
             {notePending && (
               <p className="text-info mb-3 inline-flex items-center gap-1.5 text-[11px]">
                 <Loader2 className="h-3 w-3 animate-spin" />{' '}
@@ -524,6 +532,13 @@ export default function InsightPanel({
 
         {tab === 'transcript' && (
           <div>
+            {transcriptMutation.isError && (
+              <div role="alert" className="text-warn mb-3 text-sm">
+                {(transcriptMutation.error as { msg?: string }).msg || '转写失败，请检查语音服务。'}
+                <br />
+                <ConfigureServiceLink section="transcriber" />
+              </div>
+            )}
             {transcriptQuery.isPending && !transcriptQuery.isPaused && (
               <p role="status" className="text-muted text-sm">
                 正在读取逐字稿…
@@ -737,6 +752,13 @@ export default function InsightPanel({
 
         {tab === 'ask' && (
           <div>
+            {askMutation.isError && (
+              <div role="alert" className="text-warn mb-3 text-sm">
+                {(askMutation.error as { msg?: string }).msg || '问答失败，请检查模型配置。'}
+                <br />
+                <ConfigureServiceLink />
+              </div>
+            )}
             <div className="flex items-start justify-between gap-3">
               <p className="text-muted text-[11px] leading-relaxed">
                 回答只依据这份内容的逐字稿，并标注可跳转的时间点。问答记录会保存在本地。

@@ -30,17 +30,23 @@ onMounted(refresh)
 <template>
   <div class="p-6 max-w-2xl">
     <div class="flex items-center justify-between mb-4">
-      <h1 class="text-xl font-bold">部署监控</h1>
+      <h1 class="text-xl font-bold">
+        运行状态
+      </h1>
       <button class="btn-secondary" :disabled="loading" @click="refresh">
         {{ loading ? '检查中…' : '刷新' }}
       </button>
     </div>
 
-    <div v-if="error" class="text-red-600 text-sm mb-4">{{ error }}</div>
+    <div v-if="error" class="text-red-600 text-sm mb-4">
+      {{ error }}
+    </div>
 
     <template v-if="status">
       <section class="section-card">
-        <h2 class="font-semibold">后端</h2>
+        <h2 class="font-semibold">
+          后端
+        </h2>
         <div class="text-sm">
           <span class="tag bg-green-100 text-green-700">{{ status.backend.status }}</span>
           <span class="ml-2 text-gray-600">端口 {{ status.backend.port }}</span>
@@ -48,7 +54,9 @@ onMounted(refresh)
       </section>
 
       <section class="section-card">
-        <h2 class="font-semibold">FFmpeg</h2>
+        <h2 class="font-semibold">
+          FFmpeg
+        </h2>
         <div class="text-sm flex items-center gap-3">
           <span
             class="tag"
@@ -59,7 +67,9 @@ onMounted(refresh)
       </section>
 
       <section class="section-card">
-        <h2 class="font-semibold">CUDA / GPU</h2>
+        <h2 class="font-semibold">
+          CUDA / GPU
+        </h2>
         <div class="text-sm">
           <span
             class="tag"
@@ -72,7 +82,9 @@ onMounted(refresh)
       </section>
 
       <section class="section-card">
-        <h2 class="font-semibold">Whisper</h2>
+        <h2 class="font-semibold">
+          Whisper
+        </h2>
         <div class="text-sm text-gray-600">
           引擎：<span class="text-gray-800">{{ status.whisper.transcriber_type }}</span>
           <span v-if="status.whisper.model_size" class="ml-3">

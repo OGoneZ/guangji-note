@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertCircle, Check, ChevronDown, Clock3, Loader2, RotateCcw } from 'lucide-react'
 import toast from 'react-hot-toast'
+import ConfigureServiceLink from '@/components/library/ConfigureServiceLink'
 import { listJobs, retryJob } from '@/services/library'
 import type { ContentItemDetail } from '@/types/library'
 import { processingStage, processingError, processingPercent } from '@/lib/processing'
@@ -231,6 +232,23 @@ export default function ProcessingPanel({ item }: { item: ContentItemDetail }) {
                   >
                     {processingError(job.error_message)}
                   </p>
+                )}
+                {isFailed && (
+                  <div>
+                    <ConfigureServiceLink
+                      section={
+                        entry.kind === 'transcript'
+                          ? 'transcriber'
+                          : entry.kind === 'archive'
+                            ? 'platforms'
+                            : ['dependency_failed', 'transcript_required'].includes(
+                                  job?.error_code ?? ''
+                                )
+                              ? 'transcriber'
+                              : 'ai'
+                      }
+                    />
+                  </div>
                 )}
                 {job && ['failed', 'canceled'].includes(entry.status) && (
                   <button

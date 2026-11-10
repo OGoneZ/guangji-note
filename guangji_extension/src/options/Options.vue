@@ -6,13 +6,14 @@ import TranscriberPage from './pages/Transcriber.vue'
 import DownloaderPage from './pages/Downloader.vue'
 import MonitorPage from './pages/Monitor.vue'
 import BrandLogo from '~/components/BrandLogo.vue'
+import { settings } from '~/logic/storage'
 
 const TABS = [
-  { id: 'general', label: '通用', icon: '⚙️', component: GeneralPage },
-  { id: 'providers', label: '模型供应商', icon: '🧠', component: ProvidersPage },
-  { id: 'transcriber', label: '音频转写配置', icon: '🎙️', component: TranscriberPage },
-  { id: 'downloader', label: '下载配置', icon: '🍪', component: DownloaderPage },
-  { id: 'monitor', label: '部署监控', icon: '📊', component: MonitorPage },
+  { id: 'general', label: '连接与收藏偏好', icon: '⚙️', component: GeneralPage },
+  { id: 'providers', label: '模型服务', icon: '🧠', component: ProvidersPage },
+  { id: 'transcriber', label: '语音转写', icon: '🎙️', component: TranscriberPage },
+  { id: 'downloader', label: '平台连接', icon: '🍪', component: DownloaderPage },
+  { id: 'monitor', label: '运行状态', icon: '📊', component: MonitorPage },
 ] as const
 
 const activeTab = ref<typeof TABS[number]['id']>('general')
@@ -20,19 +21,19 @@ const ActiveComponent = computed(() => TABS.find(t => t.id === activeTab.value)?
 </script>
 
 <template>
-  <div class="flex h-screen bg-canvas text-ink">
-    <aside class="w-56 shrink-0 border-r border-line bg-shell flex flex-col">
+  <div class="flex flex-col md:flex-row h-screen bg-canvas text-ink">
+    <aside class="w-full md:w-56 shrink-0 border-r border-line bg-shell flex flex-col">
       <div class="px-4 py-5 border-b border-line">
         <BrandLogo :size="36" />
         <div class="mt-3 text-xs text-gray-600">
           浏览器扩展设置
         </div>
       </div>
-      <nav class="flex-1 overflow-auto py-2">
+      <nav class="flex md:block overflow-auto py-2">
         <button
           v-for="tab in TABS"
           :key="tab.id"
-          class="w-full text-left px-4 py-2 text-sm flex items-center gap-2 hover:bg-gray-100"
+          class="shrink-0 md:w-full text-left px-4 py-2 text-sm flex items-center gap-2 hover:bg-gray-100"
           :class="activeTab === tab.id ? 'bg-brand-soft text-brand-strong font-medium border-l-2 border-brand' : 'text-gray-700'"
           :aria-current="activeTab === tab.id ? 'page' : undefined"
           @click="activeTab = tab.id"
@@ -46,8 +47,8 @@ const ActiveComponent = computed(() => TABS.find(t => t.id === activeTab.value)?
       </div>
     </aside>
 
-    <main class="flex-1 overflow-auto">
-      <component :is="ActiveComponent" />
+    <main class="min-w-0 flex-1 overflow-auto">
+      <KeepAlive><component :is="ActiveComponent" :key="activeTab === 'general' ? activeTab : `${activeTab}:${settings.backendUrl}`" /></KeepAlive>
     </main>
   </div>
 </template>

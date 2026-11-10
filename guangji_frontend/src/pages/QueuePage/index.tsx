@@ -144,9 +144,10 @@ export default function QueuePage() {
                   const percent = processingPercent(job)
                   const running = job.status === 'running'
                   const active = running || job.status === 'queued'
-                  const configError = /cookie|凭证|登录|供应商|模型|api.key|unauthorized/i.test(
-                    job.error_message
-                  )
+                  const configError =
+                    /cookie|凭证|登录|供应商|模型|api.key|unauthorized|asr|语音|转写|连接/i.test(
+                      job.error_message
+                    )
                   return (
                     <li key={job.id} className="py-3">
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -181,7 +182,14 @@ export default function QueuePage() {
                       <div className="mt-1 flex flex-wrap items-center justify-end gap-3 text-xs">
                         {configError && job.status === 'failed' && (
                           <Link
-                            to={job.kind === 'archive' ? '/settings#platforms' : '/settings#ai'}
+                            to={
+                              job.kind === 'archive'
+                                ? '/settings#platforms'
+                                : job.kind === 'transcript'
+                                  ? '/settings#transcriber'
+                                  : '/settings#ai'
+                            }
+                            state={{ from }}
                             className="lib-focus lib-tap text-accent inline-flex items-center underline"
                           >
                             检查设置

@@ -82,7 +82,7 @@ pnpm install
 pnpm dev
 ```
 
-默认 Web 地址为 `http://localhost:3015`，后端为 `http://localhost:8483`。首次打开可以直接收藏内容；AI 提供商、模型和平台登录信息在“设置与存储”中按需配置。
+默认 Web 地址为 `http://localhost:3015`，后端为 `http://localhost:8483`。首次打开可以直接收藏内容；AI 提供商、模型和平台登录信息在“设置”中按需配置。
 
 ### 桌面与浏览器扩展
 
