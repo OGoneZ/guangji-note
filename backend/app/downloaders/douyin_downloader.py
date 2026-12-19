@@ -113,15 +113,13 @@ class DouyinDownloader(Downloader):
     def __init__(self, cookie=None):
         super().__init__()
         self.headers_config = DouyinConfig.HEADERS.copy()
-        self.headers_config["Cookie"] = cfm.get('douyin')
-        print(self.headers_config)
         self.proxies_config = DouyinConfig.PROXIES.copy()
         self.ttwid_config = DouyinConfig.TTWID.copy()
         self.ms_token_config = DouyinConfig.MS_TOKEN.copy()
 
     @staticmethod
     def find_url(string: str) -> list:
-        url = re.findall('http[s]?://(?:[a-zA-Z]|[0-9]|[$-_@.&+]|[!*\(\),]|(?:%[0-9a-fA-F][0-9a-fA-F]))+', string)
+        url = re.findall(r'http[s]?://(?:[a-zA-Z]|[0-9]|[$-_@.&+]|[!*\(\),]|(?:%[0-9a-fA-F][0-9a-fA-F]))+', string)
         return url
 
     def extract_video_id(self, url: str) -> str:
@@ -181,8 +179,7 @@ class DouyinDownloader(Downloader):
         try:
 
             aweme_id = self.extract_video_id(video_url)
-            kwargs = self.headers_config
-            print("@kwargs:", kwargs)
+            kwargs = {**self.headers_config, "Cookie": cfm.get("douyin")}
             base_params = BaseRequestModel().model_dump()
             base_params["msToken"] = self.gen_real_msToken()
 
@@ -190,22 +187,13 @@ class DouyinDownloader(Downloader):
             bogus = ABogus()
             ab_value = bogus.get_value(base_params)
             a_bogus = quote(ab_value, safe='')
-            print("@a_bogus:", a_bogus)
-            print(base_params)
             query_str = urlencode(base_params)
             full_url = f"{DOUYIN_DOMAIN}/aweme/v1/web/aweme/detail/?{query_str}&a_bogus={a_bogus}"
 
-            print("Request URL:", full_url)
-
-
             response = requests.get(full_url, headers=kwargs)
-
-            print("Response JSON:", response.content)
             return response.json()
         except Exception as e:
-            print("请求失败:", e)
-            raise ValueError("请求失败:", e)
-        # print(kwargs)
+            raise ValueError("抖音视频详情请求失败") from e
 
     def download(
             self,
@@ -215,9 +203,6 @@ class DouyinDownloader(Downloader):
             need_video: Optional[bool] = False
     ) -> AudioDownloadResult:
         try:
-            print(
-                f"正在下载视频: {video_url}，保存路径: {output_dir}，质量: {quality}"
-            )
             if output_dir is None:
                 output_dir = get_data_dir()
             if not output_dir:
@@ -236,7 +221,6 @@ class DouyinDownloader(Downloader):
             audio_data = requests.get(url)
             with open(output_path, 'wb') as f:
                 f.write(audio_data.content)
-            print(url)
             tags = []
             for tag in video_data['aweme_detail']['video_tag']:
                 if tag['tag_name']:
@@ -290,8 +274,7 @@ class DouyinDownloader(Downloader):
 
             return output_path
         except Exception as e:
-            print("请求失败:", e)
-            raise ValueError("请求失败:", e)
+            raise ValueError("抖音视频下载失败") from e
 
 
 

@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 import ffmpeg
 import yt_dlp
 
+from app.downloaders import douyin_share
 from app.downloaders.base import YDL_RETRY_OPTS
 from app.downloaders.bilibili_archive import BilibiliArchiveDL
 from app.downloaders.shared_audio import SharedAudioDL
@@ -96,6 +97,13 @@ def source_metadata(info: dict) -> dict:
 
 
 def fetch_metadata(platform: str, url: str, output_dir: Path) -> dict:
+    if platform == "douyin":
+        try:
+            video = douyin_share.resolve(url)
+        except douyin_share.ShareError as exc:
+            raise ArchiveError("douyin_share_failed", str(exc)) from exc
+        if video:
+            return video.metadata
     output_dir.mkdir(parents=True, exist_ok=True)
     options = _ydl_options(platform, output_dir)
     options.update(skip_download=True, socket_timeout=15, retries=1, extractor_retries=1)
@@ -127,9 +135,52 @@ def _postprocess_progress(event):
         report("merging", message="正在合并音视频")
 
 
+def _download_douyin(url: str, output_dir: Path, *, audio_only: bool = False,
+                     max_height: int | None = None) -> Path | None:
+    """A public share has one muxed stream. Keep only audio for ASR-only jobs."""
+    source = output_dir / "share.mp4"
+    try:
+        report("reading_metadata", message="正在读取抖音分享页")
+        video = douyin_share.resolve(url)
+        if video is None:
+            return None
+        report("downloading", message="正在下载抖音分享视频", metadata=video.metadata)
+        douyin_share.download(video, source)
+    except douyin_share.ShareError as exc:
+        raise ArchiveError("douyin_share_failed", str(exc)) from exc
+
+    media = probe_media(source)
+    if audio_only:
+        target = output_dir / "audio.m4a"
+        report("extracting_audio", message="正在提取抖音视频音轨")
+        args = ["-map", "0:a:0", "-c:a", "copy" if media["audio_codec"] == "aac" else "aac"]
+    else:
+        target = output_dir / "video.mp4"
+        (output_dir / "source.json").write_text(json.dumps(video.metadata, ensure_ascii=False), encoding="utf-8")
+        # A portrait 1080p recording is 1080x1920. Limit the short edge as for Xiaohongshu.
+        width, height = media["width"], media["height"]
+        limit = max_height or storage.archive_max_height()
+        resize = min(width, height) > limit
+        if not resize and media["video_codec"] == "h264" and media["audio_codec"] == "aac":
+            return source.replace(target)
+        report("merging", message="正在转换抖音视频格式")
+        args = ["-map", "0:v:0", "-map", "0:a:0", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-movflags", "+faststart"]
+        if resize:
+            args += ["-vf", f"scale={limit}:-2" if width < height else f"scale=-2:{limit}"]
+    try:
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-y", "-i", str(source),
+                        *args, str(target)], capture_output=True, check=True, timeout=1800)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ArchiveError("douyin_convert_failed", "无法转换抖音分享视频或提取音轨") from exc
+    return target
+
+
 def download_media(platform: str, url: str, output_dir: Path, max_height: int | None = None,
                    *, item_id: str | None = None) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
+    if platform == "douyin" and (video := _download_douyin(url, output_dir, max_height=max_height)):
+        return video
     try:
         options = _ydl_options(platform, output_dir, max_height)
         if item_id:
@@ -142,6 +193,8 @@ def download_media(platform: str, url: str, output_dir: Path, max_height: int | 
             metadata = source_metadata(info)
             (output_dir / "source.json").write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
     except Exception as exc:  # yt-dlp raises DownloadError and friends
+        if platform == "douyin":
+            raise ArchiveError("douyin_unavailable", "抖音分享页和详情接口均未能取得视频，请检查原链接是否可播放") from exc
         raise ArchiveError("download_failed", f"下载原始内容失败：{exc}", retryable=True) from exc
 
     video = output_dir / "video.mp4"
@@ -154,6 +207,8 @@ def download_audio(platform: str, url: str, output_dir: Path, *, item_id: str | 
     """Fetch only the audio needed for ASR, without requiring an archive."""
     ensure_archivable(platform)
     output_dir.mkdir(parents=True, exist_ok=True)
+    if platform == "douyin" and (audio := _download_douyin(url, output_dir, audio_only=True)):
+        return audio
     options = _ydl_options(platform, output_dir)
     if item_id:
         options["_shared_audio_dir"] = storage.item_dir(item_id) / "audio_cache"

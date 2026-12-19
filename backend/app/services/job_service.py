@@ -397,6 +397,16 @@ def _claim(db: Session) -> Job | None:
                 if payload.get("depends_on"):
                     candidate.stage = "waiting_dependencies"
                     continue
+        # A Douyin share has one combined stream. Wait for an existing archive
+        # to release it, but still run ASR independently if archiving fails.
+        if candidate.kind == "transcript" and db.scalar(
+            select(Job.id).join(ItemSource, ItemSource.item_id == Job.item_id).where(
+                Job.item_id == candidate.item_id, Job.kind == "archive", Job.status.in_(ACTIVE_STATUSES),
+                ItemSource.platform == "douyin", ItemSource.is_primary.is_(True),
+            ).limit(1)
+        ):
+            candidate.stage = "waiting_dependencies"
+            continue
         job = candidate
         break
     if job is None:
@@ -457,6 +467,9 @@ def _apply_metadata(db, item, metadata):
 
 
 def _refresh_metadata(job_id, item_id, platform, url, scratch):
+    # Douyin returns metadata and the media URL together, including for ASR-only jobs.
+    if platform == "douyin":
+        return
     with SessionLocal() as db:
         item = db.get(LibraryItem, item_id)
         needs_title = item is not None and (not item.title or item.title.startswith(("http://", "https://")))
