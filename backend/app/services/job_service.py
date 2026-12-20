@@ -604,6 +604,7 @@ def execute_archive(job_id: str) -> None:
             platform, url, scratch, max_height=job_payload.get("max_height") or None, item_id=item_id,
         )
         metadata = scratch / "source.json"
+        source_info = {}
         if metadata.is_file():
             source_info = json.loads(metadata.read_text())
             if expected_duration is None:
@@ -618,7 +619,10 @@ def execute_archive(job_id: str) -> None:
             return
 
         _set_stage(job_id, "verifying", "verifying")
-        media = archive_service.validate_media(downloaded, expected_duration)
+        media = archive_service.validate_media(
+            downloaded, expected_duration,
+            douyin_watermarked=platform == "douyin" and source_info.get("douyin_watermarked") is True,
+        )
         if _cancelled(job_id):
             _finish(job_id, "canceled", stage="canceled")
             return

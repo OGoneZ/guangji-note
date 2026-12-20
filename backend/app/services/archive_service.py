@@ -156,7 +156,10 @@ def _download_douyin(url: str, output_dir: Path, *, audio_only: bool = False,
         args = ["-map", "0:a:0", "-c:a", "copy" if media["audio_codec"] == "aac" else "aac"]
     else:
         target = output_dir / "video.mp4"
-        (output_dir / "source.json").write_text(json.dumps(video.metadata, ensure_ascii=False), encoding="utf-8")
+        metadata = dict(video.metadata)
+        if urlparse(video.url).path.rstrip("/") == "/aweme/v1/playwm":
+            metadata["douyin_watermarked"] = True
+        (output_dir / "source.json").write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
         # A portrait 1080p recording is 1080x1920. Limit the short edge as for Xiaohongshu.
         width, height = media["width"], media["height"]
         limit = max_height or storage.archive_max_height()
@@ -254,7 +257,8 @@ def probe_media(path: Path, *, allow_silent: bool = False) -> dict:
     }
 
 
-def validate_media(path: Path, expected_duration: float | None, *, allow_silent: bool = False) -> dict:
+def validate_media(path: Path, expected_duration: float | None, *, allow_silent: bool = False,
+                   douyin_watermarked: bool = False) -> dict:
     media = probe_media(path, allow_silent=True) if allow_silent else probe_media(path)
     if not math.isfinite(media["duration"]) or media["duration"] <= 0:
         raise ArchiveError("media_duration_invalid", "归档时长为 0，可能是空文件", retryable=True)
@@ -263,10 +267,17 @@ def validate_media(path: Path, expected_duration: float | None, *, allow_silent:
         if not math.isfinite(float(expected_duration)) or float(expected_duration) <= 0:
             raise ArchiveError("media_duration_invalid", "原内容时长无效", retryable=True)
         tolerance = max(2.0, float(expected_duration) * 0.01)
-        if abs(media["duration"] - float(expected_duration)) > tolerance:
+        delta = media["duration"] - float(expected_duration)
+        # Douyin's watermarked share MP4 can append a three-second creator card
+        # beyond the advertised duration. Never widen the tolerance for short files.
+        has_outro = douyin_watermarked and 2.5 <= delta <= 3.5
+        if abs(delta) > tolerance and not has_outro:
+            message = "归档时长与原内容不符，可能只下载到预览片段"
+            if douyin_watermarked:
+                message = f"抖音视频时长（{media['duration']:.2f} 秒）与原内容（{float(expected_duration):.2f} 秒）不符"
             raise ArchiveError(
                 "media_duration_mismatch",
-                "归档时长与原内容不符，可能只下载到预览片段",
+                message,
                 retryable=True,
             )
     # ffprobe can read the complete duration from an MP4 header even when half
@@ -281,6 +292,8 @@ def validate_media(path: Path, expected_duration: float | None, *, allow_silent:
         raise ArchiveError("media_decode_failed", "无法完成归档媒体解码校验", retryable=True) from exc
     if decoded.returncode != 0:
         raise ArchiveError("media_decode_failed", "归档媒体无法完整解码，文件可能损坏或截断", retryable=True)
+    if douyin_watermarked:
+        media["douyin_watermarked"] = True
     return media
 
 
@@ -393,8 +406,13 @@ def existing_archive(item_id: str, expected_duration: float | None) -> dict | No
         expected = manifest["files"]["media/video.mp4"]
         if video.stat().st_size != expected["bytes"] or sha256_of(video) != expected["sha256"]:
             return None
-        media = (validate_media(video, expected_duration, allow_silent=True)
-                 if manifest.get("platform") == "xiaohongshu" else validate_media(video, expected_duration))
+        platform = manifest.get("platform")
+        recorded = manifest.get("media")
+        media = validate_media(
+            video, expected_duration, allow_silent=platform == "xiaohongshu",
+            douyin_watermarked=(platform == "douyin" and isinstance(recorded, dict)
+                                and recorded.get("douyin_watermarked") is True),
+        )
     except (ArchiveError, ValueError, OSError, KeyError, TypeError):
         return None
     poster = final_dir / "media" / "poster.jpg"

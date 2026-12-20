@@ -230,3 +230,60 @@ def test_legacy_downloader_never_logs_or_caches_the_account_cookie(monkeypatch, 
     downloader = douyin_downloader.DouyinDownloader()
     assert not downloader.headers_config.get("Cookie")
     assert "session=dummy" not in capsys.readouterr().out
+
+
+def test_creator_card_is_accepted_on_archive_and_reuse(network, tmp_path, client):
+    routes, _ = network
+    # The share fixture advertises 2 seconds, but the MP4 ends with 3 more.
+    routes[EDGE] = mp4(make_mp4(tmp_path / "with-outro.mp4", seconds=5).read_bytes())
+    item = client.post("/api/library/items", json={"url": SHORT, "archive": True}).json()["data"]["item"]
+    drain()
+    detail = client.get(f"/api/library/items/{item['id']}").json()["data"]
+    assert detail["archive_status"] == "ready"
+    assert detail["duration_seconds"] == pytest.approx(5)
+    # A worker restarted before the database update still sees the shorter duration.
+    reused = archive_service.existing_archive(item["id"], 2)
+    assert reused and reused["media"]["douyin_watermarked"] is True
+    assert archive_service.existing_archive(item["id"], 8) is None
+
+
+@pytest.mark.parametrize(("delta", "valid"), [
+    (0, True), (2.5, True), (3.018011, True), (3.5, True),
+    (-3.018011, False), (2.4, False), (3.6, False), (30, False),
+])
+def test_creator_card_tolerance_is_one_sided_and_bounded(monkeypatch, tmp_path, delta, valid):
+    expected = 158.407
+    monkeypatch.setattr(archive_service, "probe_media", lambda _: {"duration": expected + delta})
+    decode = Mock(return_value=Mock(returncode=0))
+    monkeypatch.setattr(archive_service.subprocess, "run", decode)
+    path = tmp_path / "clip.mp4"
+    if valid:
+        archive_service.validate_media(path, expected, douyin_watermarked=True)
+        decode.assert_called_once()
+    else:
+        with pytest.raises(archive_service.ArchiveError) as exc:
+            archive_service.validate_media(path, expected, douyin_watermarked=True)
+        assert exc.value.code == "media_duration_mismatch"
+        decode.assert_not_called()
+
+
+def test_other_downloads_do_not_inherit_the_creator_card_allowance(network, tmp_path):
+    routes, _ = network
+    ordinary = PLAY.replace("/playwm/", "/play/")
+    routes[PAGE] = response(PAGE, 200, page().replace(PLAY.encode(), ordinary.encode()))
+    routes[ordinary] = mp4(make_mp4(tmp_path / "long.mp4", seconds=5).read_bytes())
+    path = archive_service.download_media("douyin", SHORT, tmp_path)
+    assert not json.loads((tmp_path / "source.json").read_text()).get("douyin_watermarked")
+    with pytest.raises(archive_service.ArchiveError) as exc:
+        archive_service.validate_media(path, 2)
+    assert exc.value.code == "media_duration_mismatch"
+
+
+def test_creator_card_still_requires_decodable_tracks(tmp_path):
+    path = make_mp4(tmp_path / "broken.mp4", seconds=5)
+    with path.open("r+b") as handle:
+        handle.truncate(path.stat().st_size // 2)
+    assert archive_service.probe_media(path)["duration"] == pytest.approx(5)
+    with pytest.raises(archive_service.ArchiveError) as exc:
+        archive_service.validate_media(path, 2, douyin_watermarked=True)
+    assert exc.value.code == "media_decode_failed"
